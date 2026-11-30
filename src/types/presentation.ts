@@ -57,6 +57,7 @@ export interface CanvasElement {
   borderColor?: string;
   opacity?: number;
   zIndex: number;
+  locked?: boolean;
 }
 
 export interface ProjectSlide {
@@ -79,6 +80,13 @@ export interface CanvasPage {
   slides: ProjectSlide[];
   /** Index into slides[] currently displayed on all screens */
   currentSlideIndex: number;
+  /** Direct Word-style sheet body text & formatting */
+  bodyText?: string;
+  bodyFontSize?: number;
+  bodyColor?: string;
+  bodyAlign?: 'right' | 'center' | 'left';
+  bodyBold?: boolean;
+  bodyLocked?: boolean;
 }
 
 export interface ViewportSyncState {

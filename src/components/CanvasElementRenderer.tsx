@@ -19,6 +19,7 @@ import {
   ImageOff,
   Layers,
   Lightbulb,
+  Lock,
   Microscope,
   ShieldCheck,
   Sparkles,
@@ -410,13 +411,19 @@ export const CanvasElementRenderer: React.FC<CanvasElementRendererProps> = ({
         zIndex: element.zIndex,
         outline:
           isSelected && isAuthenticated
-            ? `${outlineWidth}px solid #1E3A8A`
+            ? `${outlineWidth}px ${element.locked ? 'dashed' : 'solid'} ${
+                element.locked ? '#B45309' : '#1E3A8A'
+              }`
             : undefined,
         outlineOffset:
           isSelected && isAuthenticated ? `${outlineWidth}px` : undefined,
       }}
       className={`absolute select-none ${
-        isAuthenticated ? 'cursor-move touch-none' : 'pointer-events-none'
+        isAuthenticated
+          ? element.locked
+            ? 'cursor-default'
+            : 'cursor-move touch-none'
+          : 'pointer-events-none'
       }`}
     >
       {element.type === 'text' && renderText()}
@@ -424,7 +431,17 @@ export const CanvasElementRenderer: React.FC<CanvasElementRendererProps> = ({
       {element.type === 'shape' && renderShape()}
       {element.type === 'image' && renderImage()}
 
-      {isSelected && isAuthenticated && !isEditingText && (
+      {isSelected && isAuthenticated && element.locked && (
+        <div
+          style={{ transform: `scale(${inverseHandleScale})` }}
+          title="عنصر مقفول"
+          className="absolute -top-3 -right-3 z-20 flex h-6 w-6 items-center justify-center rounded-full border-2 border-[#B45309] bg-amber-50 text-[#B45309] shadow-sm"
+        >
+          <Lock className="h-3.5 w-3.5" />
+        </div>
+      )}
+
+      {isSelected && isAuthenticated && !isEditingText && !element.locked && (
         <>
           {cornerHandles.map((h) => (
             <div

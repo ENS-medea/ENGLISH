@@ -1,12 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
+  Bold,
   Check,
   ChevronLeft,
   ChevronRight,
   Copy,
   Crosshair,
   Edit3,
+  FileText,
   FolderPlus,
   Hand,
   ImagePlus,
@@ -19,12 +24,14 @@ import {
   Monitor,
   Plus,
   RotateCw,
+  Save,
   Shapes,
   SlidersHorizontal,
   Smile,
   Square,
   Trash2,
   Type,
+  Unlock,
   X,
 } from 'lucide-react';
 import {
@@ -173,6 +180,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
   const scrollLerpRafRef = useRef<number | null>(null);
   const rafMoveRef = useRef<number | null>(null);
   const pendingDragActionRef = useRef<(() => void) | null>(null);
+  const saveTimerRef = useRef<number | null>(null);
 
   const [viewportSize, setViewportSize] = useState<{
     width: number;
@@ -187,6 +195,8 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
     null
   );
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
+  const [showWordEditor, setShowWordEditor] = useState(false);
+  const [savedNotice, setSavedNotice] = useState(false);
   const [activePopover, setActivePopover] = useState<
     'icons' | 'shapes' | 'image-style' | null
   >(null);
@@ -231,7 +241,17 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
   const selectedElement =
     elements.find((el) => el.id === selectedId) ?? null;
 
-  // Indices of slides included in the active presentation sequence
+  const bodyText = activePage.bodyText ?? '';
+  const bodyFontSize = activePage.bodyFontSize ?? 32;
+  const bodyColor = activePage.bodyColor ?? '#1C1917';
+  const bodyAlign = activePage.bodyAlign ?? 'right';
+  const bodyBold = Boolean(activePage.bodyBold);
+  const bodyLocked = Boolean(activePage.bodyLocked);
+
+  const isAllLocked =
+    (activeSlide ? true : bodyLocked) &&
+    (elements.length === 0 || elements.every((el) => Boolean(el.locked)));
+
   const selectedSlideIndices = slides
     .map((s, idx) => (s.selected ? idx : -1))
     .filter((idx) => idx !== -1);
@@ -409,6 +429,43 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
     }
   };
 
+  const handleExplicitSave = () => {
+    onPatchState({ pages }, true);
+    setSavedNotice(true);
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+    }
+    saveTimerRef.current = window.setTimeout(() => {
+      setSavedNotice(false);
+    }, 2200);
+  };
+
+  const handleToggleLockAll = () => {
+    const nextLocked = !isAllLocked;
+    const nextElements = latestElementsRef.current.map((el) => ({
+      ...el,
+      locked: nextLocked,
+    }));
+    latestElementsRef.current = nextElements;
+
+    if (activeSlide) {
+      const nextSlides = slides.map((s, idx) =>
+        idx === safeSlideIndex ? { ...s, elements: nextElements } : s
+      );
+      patchActivePage({ slides: nextSlides }, true);
+    } else {
+      patchActivePage(
+        { elements: nextElements, bodyLocked: nextLocked },
+        true
+      );
+    }
+
+    if (nextLocked) {
+      setEditingTextId(null);
+      setShowWordEditor(false);
+    }
+  };
+
   // Project Management (مشروع 1، مشروع 2...)
   const addNewProject = () => {
     const nextIndex = pages.length;
@@ -419,6 +476,12 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
       elements: [],
       slides: [],
       currentSlideIndex: 0,
+      bodyText: '',
+      bodyFontSize: 32,
+      bodyColor: '#1C1917',
+      bodyAlign: 'right',
+      bodyBold: false,
+      bodyLocked: false,
     };
     onPatchState(
       {
@@ -430,6 +493,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
     );
     setSelectedId(null);
     setEditingTextId(null);
+    setShowWordEditor(false);
     setActivePopover(null);
     if (viewportRef.current) {
       viewportRef.current.scrollTo({ top: 0, behavior: 'smooth' });
@@ -447,6 +511,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
     );
     setSelectedId(null);
     setEditingTextId(null);
+    setShowWordEditor(false);
     setActivePopover(null);
     if (viewportRef.current) {
       viewportRef.current.scrollTo({ top: 0, behavior: 'smooth' });
@@ -466,6 +531,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
     );
     setSelectedId(null);
     setEditingTextId(null);
+    setShowWordEditor(false);
     setActivePopover(null);
   };
 
@@ -489,6 +555,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
     );
     setSelectedId(null);
     setEditingTextId(null);
+    setShowWordEditor(false);
   };
 
   const goToSlide = (index: number) => {
@@ -575,7 +642,8 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
 
   // Keyboard arrow / Space signal in presenter mode (when not editing text or modal)
   useEffect(() => {
-    if (!isAuthenticated || editingTextId || showImageModal) return;
+    if (!isAuthenticated || editingTextId || showWordEditor || showImageModal)
+      return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -644,10 +712,12 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
       textAlign: 'center',
       color: '#1C1917',
       zIndex: getNextZIndex(),
+      locked: false,
     };
     patchActiveElements([...latestElementsRef.current, nextEl], true);
     setSelectedId(id);
     setEditingTextId(id);
+    setShowWordEditor(false);
     setActivePopover(null);
   };
 
@@ -666,10 +736,12 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
       iconName,
       color: '#1E3A8A',
       zIndex: getNextZIndex(),
+      locked: false,
     };
     patchActiveElements([...latestElementsRef.current, nextEl], true);
     setSelectedId(id);
     setEditingTextId(null);
+    setShowWordEditor(false);
     setActivePopover(null);
   };
 
@@ -697,10 +769,12 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
       fontWeight: isCallout ? 'bold' : undefined,
       textAlign: isCallout ? 'center' : undefined,
       zIndex: getNextZIndex(),
+      locked: false,
     };
     patchActiveElements([...latestElementsRef.current, nextEl], true);
     setSelectedId(id);
     setEditingTextId(isCallout ? id : null);
+    setShowWordEditor(false);
     setActivePopover(null);
   };
 
@@ -729,9 +803,11 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
       rotation: 0,
       color: '#1C1917',
       zIndex: getNextZIndex(),
+      locked: false,
     };
     patchActiveElements([...latestElementsRef.current, nextEl], true);
     setSelectedId(id);
+    setShowWordEditor(false);
     setActivePopover(null);
   };
 
@@ -751,6 +827,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
     nextFontSizeOrWidth: number,
     immediate: boolean
   ) => {
+    if (el.locked) return;
     if (el.type === 'text') {
       const prevFont = Math.max(12, el.fontSize || 42);
       const clampedFont = Math.round(
@@ -780,7 +857,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
   };
 
   const deleteSelectedElement = () => {
-    if (!selectedElement) return;
+    if (!selectedElement || selectedElement.locked) return;
     const next = latestElementsRef.current.filter(
       (el) => el.id !== selectedElement.id
     );
@@ -796,6 +873,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
     const clone: CanvasElement = {
       ...selectedElement,
       id,
+      locked: false,
       x: Math.min(92, selectedElement.x + 4),
       y: Math.min(
         logicalStageHeight - selectedElement.height,
@@ -1123,7 +1201,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
         width: `${scaledWidth}px`,
         height: `${scaledHeight}px`,
       }}
-      className="relative overflow-hidden bg-[#FBF9F5]"
+      className="relative overflow-hidden bg-white"
     >
       <AnimatePresence mode="wait">
         <motion.div
@@ -1143,7 +1221,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
             transform: `scale(${stageScale})`,
             transformOrigin: 'top left',
           }}
-          className={`absolute top-0 left-0 overflow-hidden bg-[#FBF9F5] ${
+          className={`absolute top-0 left-0 overflow-hidden bg-white ${
             isAuthenticated && state.viewport.syncActive
               ? 'touch-none'
               : 'touch-pan-y'
@@ -1164,6 +1242,46 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
             />
           )}
 
+          {/* Direct Word-Style White Sheet Body Layer (when no full-screen slide covers it) */}
+          {!activeSlide && (
+            <div
+              dir="rtl"
+              onClick={(e) => {
+                if (
+                  !isAuthenticated ||
+                  state.laser.active ||
+                  state.viewport.syncActive
+                ) {
+                  return;
+                }
+                e.stopPropagation();
+                setSelectedId(null);
+                setShowWordEditor(true);
+              }}
+              className={`absolute inset-0 z-0 px-16 py-12 ${
+                isAuthenticated && !bodyLocked ? 'cursor-text' : ''
+              }`}
+            >
+              {bodyText ? (
+                <div
+                  className="w-full whitespace-pre-wrap break-words leading-relaxed"
+                  style={{
+                    fontSize: `${bodyFontSize}px`,
+                    color: bodyColor,
+                    textAlign: bodyAlign,
+                    fontWeight: bodyBold ? 'bold' : 'normal',
+                  }}
+                >
+                  {bodyText}
+                </div>
+              ) : isAuthenticated ? (
+                <p className="select-none text-2xl text-stone-300">
+                  ورقة بيضاء للكتابة والتصميم — اضغط هنا للكتابة مثل ورقة وورد، أو أضف نصوصاً وصوراً وأشكالاً من الأعلى…
+                </p>
+              ) : null}
+            </div>
+          )}
+
           {/* Clean Rectangular Computer Screen Boundary (1280 x 720) in Presenter Mode */}
           {isAuthenticated && (
             <div
@@ -1173,7 +1291,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
               {!activeSlide && (
                 <div
                   style={{ top: `${SCREEN_HEIGHT}px` }}
-                  className="absolute right-0 bottom-0 left-0 bg-[#EFECE4]/70"
+                  className="pointer-events-none absolute right-0 bottom-0 left-0 border-t border-dashed border-stone-300"
                 />
               )}
 
@@ -1182,7 +1300,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                   width: `${DESIGN_WIDTH}px`,
                   height: `${SCREEN_HEIGHT}px`,
                 }}
-                className="absolute top-0 left-0 border-[6px] border-[#1E3A8A]"
+                className="absolute top-0 left-0 border-[5px] border-[#1E3A8A]/85"
               />
             </div>
           )}
@@ -1199,15 +1317,16 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
               onPointerDown={(e) => {
                 if (!isAuthenticated || state.laser.active) return;
                 e.stopPropagation();
+                setShowWordEditor(false);
                 setSelectedId(el.id);
-                setDraggingElementId(el.id);
                 if (activePopover !== 'image-style') {
                   setActivePopover(null);
                 }
                 if (editingTextId && editingTextId !== el.id) {
                   setEditingTextId(null);
                 }
-                if (editingTextId === el.id) return;
+                if (el.locked || editingTextId === el.id) return;
+                setDraggingElementId(el.id);
                 dragInfoRef.current = {
                   mode: 'move-el',
                   elementId: el.id,
@@ -1224,7 +1343,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                 boardRef.current?.setPointerCapture(e.pointerId);
               }}
               onDoubleClick={() => {
-                if (!isAuthenticated) return;
+                if (!isAuthenticated || el.locked) return;
                 if (el.type === 'text' || el.shapeVariant === 'callout') {
                   setSelectedId(el.id);
                   setEditingTextId(el.id);
@@ -1241,7 +1360,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                 patchActiveElements(latestElementsRef.current, true);
               }}
               onResizePointerDown={(e, handle) => {
-                if (!isAuthenticated) return;
+                if (!isAuthenticated || el.locked) return;
                 setDraggingElementId(el.id);
                 dragInfoRef.current = {
                   mode: 'resize-el',
@@ -1287,13 +1406,13 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
     </div>
   );
 
-  // UNAUTHENTICATED VIEW: Clean empty canvas / full-screen slide with ONLY Lock button
+  // UNAUTHENTICATED VIEW: Pure white blank Word page / slide with ONLY Lock button
   if (!isAuthenticated) {
     return (
-      <div className="relative h-screen w-screen overflow-hidden bg-[#FBF9F5] text-[#1C1917]">
+      <div className="relative h-screen w-screen overflow-hidden bg-white text-[#1C1917]">
         <div
           ref={viewportRef}
-          className="h-full w-full overflow-x-hidden overflow-y-auto"
+          className="h-full w-full overflow-x-hidden overflow-y-auto bg-white"
         >
           <div style={{ paddingBottom: `${scrollBottomSpacer}px` }}>
             {renderScaledStage()}
@@ -1322,17 +1441,37 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
     : 100;
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#E8E4DB] text-[#1C1917]">
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#EBEEF3] text-[#1C1917]">
       {/* Docked Presenter Toolbars */}
-      <div className="z-30 shrink-0 border-b border-stone-300/90 bg-[#F4F0E8]/95 px-2.5 py-2 backdrop-blur-md">
+      <div className="z-30 shrink-0 border-b border-stone-300/90 bg-white/95 px-2.5 py-2 backdrop-blur-md">
         <div className="mx-auto flex max-w-6xl flex-col gap-1.5">
           {/* Primary Tools Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-stone-200 bg-white p-1.5 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-stone-200 bg-[#F8FAFC] p-1.5">
             <div className="flex flex-wrap items-center gap-1">
+              {!activeSlide && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedId(null);
+                    setActivePopover(null);
+                    setShowWordEditor((prev) => !prev);
+                  }}
+                  className={`flex min-h-[38px] items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                    showWordEditor
+                      ? 'bg-[#1E3A8A] text-white'
+                      : 'border border-stone-200 bg-white text-[#1C1917] hover:bg-stone-100'
+                  }`}
+                >
+                  <FileText className="h-4 w-4" />
+                  <span>كتابة في الورقة</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => {
                   setActivePopover(null);
+                  setShowWordEditor(false);
                   setShowImageModal(true);
                 }}
                 className="flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#1E3A8A] px-2.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#172E6E]"
@@ -1344,10 +1483,10 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
               <button
                 type="button"
                 onClick={addTextElement}
-                className="flex min-h-[38px] items-center gap-1 rounded-lg bg-[#FBF9F5] px-2.5 py-1.5 text-xs font-semibold text-[#1C1917] transition-colors hover:bg-stone-100"
+                className="flex min-h-[38px] items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#1C1917] transition-colors hover:bg-stone-100"
               >
                 <Type className="h-4 w-4 text-[#1E3A8A]" />
-                <span>نص</span>
+                <span>مربع نص</span>
               </button>
 
               <button
@@ -1360,7 +1499,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                 className={`flex min-h-[38px] items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors ${
                   activePopover === 'icons'
                     ? 'bg-[#1E3A8A] text-white'
-                    : 'bg-[#FBF9F5] text-[#1C1917] hover:bg-stone-100'
+                    : 'border border-stone-200 bg-white text-[#1C1917] hover:bg-stone-100'
                 }`}
               >
                 <Smile className="h-4 w-4" />
@@ -1377,7 +1516,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                 className={`flex min-h-[38px] items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors ${
                   activePopover === 'shapes'
                     ? 'bg-[#1E3A8A] text-white'
-                    : 'bg-[#FBF9F5] text-[#1C1917] hover:bg-stone-100'
+                    : 'border border-stone-200 bg-white text-[#1C1917] hover:bg-stone-100'
                 }`}
               >
                 <Shapes className="h-4 w-4" />
@@ -1387,7 +1526,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
               <button
                 type="button"
                 onClick={() => addShapeElement('callout')}
-                className="flex min-h-[38px] items-center gap-1 rounded-lg bg-[#FBF9F5] px-2.5 py-1.5 text-xs font-semibold text-[#1C1917] transition-colors hover:bg-stone-100"
+                className="flex min-h-[38px] items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#1C1917] transition-colors hover:bg-stone-100"
               >
                 <Square className="h-4 w-4 text-[#9A3412]" />
                 <span>بطاقة</span>
@@ -1426,12 +1565,53 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
               </button>
             </div>
 
-            <div className="flex items-center gap-1">
+            <div className="flex flex-wrap items-center gap-1">
               <span className="hidden px-2 text-[11px] font-medium text-stone-500 lg:inline">
                 {syncStatusLabel}
               </span>
 
-              {elements.length > 0 && (
+              {/* Save Button */}
+              <button
+                type="button"
+                onClick={handleExplicitSave}
+                className={`flex min-h-[38px] items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                  savedNotice
+                    ? 'bg-[#14532D] text-white'
+                    : 'border border-stone-200 bg-white text-[#1C1917] hover:bg-stone-100'
+                }`}
+              >
+                {savedNotice ? (
+                  <Check className="h-4 w-4" />
+                ) : (
+                  <Save className="h-4 w-4 text-[#1E3A8A]" />
+                )}
+                <span>{savedNotice ? 'تم الحفظ' : 'حفظ'}</span>
+              </button>
+
+              {/* Lock All Texts & Images Toggle */}
+              <button
+                type="button"
+                onClick={handleToggleLockAll}
+                title={
+                  isAllLocked
+                    ? 'فك قفل النصوص والصور'
+                    : 'قفل النصوص والصور ومنع التعديل'
+                }
+                className={`flex min-h-[38px] items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                  isAllLocked
+                    ? 'border-[#B45309] bg-[#B45309] text-white'
+                    : 'border-stone-200 bg-white text-[#1C1917] hover:bg-stone-100'
+                }`}
+              >
+                {isAllLocked ? (
+                  <Lock className="h-4 w-4" />
+                ) : (
+                  <Unlock className="h-4 w-4 text-[#B45309]" />
+                )}
+                <span>{isAllLocked ? 'مقفول' : 'قفل التصميم'}</span>
+              </button>
+
+              {(elements.length > 0 || (!activeSlide && bodyText.length > 0)) && (
                 <button
                   type="button"
                   onClick={() => {
@@ -1439,7 +1619,14 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                       setConfirmClear(true);
                       window.setTimeout(() => setConfirmClear(false), 3000);
                     } else {
-                      patchActiveElements([], true);
+                      if (activeSlide) {
+                        patchActiveElements([], true);
+                      } else {
+                        patchActivePage(
+                          { elements: [], bodyText: '', bodyLocked: false },
+                          true
+                        );
+                      }
                       setSelectedId(null);
                       setConfirmClear(false);
                     }
@@ -1447,7 +1634,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                   className={`flex min-h-[38px] items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors ${
                     confirmClear
                       ? 'bg-red-600 text-white'
-                      : 'bg-[#FBF9F5] text-stone-600 hover:bg-red-50 hover:text-red-700'
+                      : 'border border-stone-200 bg-white text-stone-600 hover:bg-red-50 hover:text-red-700'
                   }`}
                 >
                   <Trash2 className="h-4 w-4" />
@@ -1458,24 +1645,24 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
               <button
                 type="button"
                 onClick={onSignOut}
-                title="قفل وإغلاق وضع التحكم"
+                title="إغلاق وضع المقدم"
                 className="flex min-h-[38px] items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-stone-700 hover:bg-stone-100"
               >
                 <LogOut className="h-4 w-4" />
-                <span>قفل</span>
+                <span>خروج</span>
               </button>
             </div>
           </div>
 
           {/* Projects Switcher & Slide Transition Bar (مشروع 1، مشروع 2...) */}
-          <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-stone-200 bg-white px-2.5 py-1.5 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-stone-200 bg-white px-2.5 py-1.5">
             <div className="flex max-w-full flex-wrap items-center gap-1">
               <button
                 type="button"
                 disabled={safePageIndex <= 0}
                 onClick={() => switchToProject(safePageIndex - 1)}
                 aria-label="المشروع السابق"
-                className="flex h-8 w-8 items-center justify-center rounded-lg border border-stone-200 bg-[#FBF9F5] text-stone-700 hover:bg-stone-100 disabled:opacity-40"
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-stone-200 bg-[#F8FAFC] text-stone-700 hover:bg-stone-100 disabled:opacity-40"
               >
                 <ChevronRight className="h-4 w-4" />
               </button>
@@ -1490,7 +1677,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                     className={`min-h-[32px] rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
                       isCurrent
                         ? 'bg-[#1E3A8A] text-white'
-                        : 'border border-stone-200 bg-[#FBF9F5] text-stone-700 hover:bg-stone-100'
+                        : 'border border-stone-200 bg-[#F8FAFC] text-stone-700 hover:bg-stone-100'
                     }`}
                   >
                     {project.title}
@@ -1503,7 +1690,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                 disabled={safePageIndex >= pages.length - 1}
                 onClick={() => switchToProject(safePageIndex + 1)}
                 aria-label="المشروع التالي"
-                className="flex h-8 w-8 items-center justify-center rounded-lg border border-stone-200 bg-[#FBF9F5] text-stone-700 hover:bg-stone-100 disabled:opacity-40"
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-stone-200 bg-[#F8FAFC] text-stone-700 hover:bg-stone-100 disabled:opacity-40"
               >
                 <ChevronLeft className="h-4 w-4" />
               </button>
@@ -1533,7 +1720,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                     transition: e.target.value as PageTransitionType,
                   })
                 }
-                className="min-h-[32px] rounded-lg border border-stone-300 bg-[#FBF9F5] px-2 text-xs font-semibold text-[#1C1917] focus:border-[#1E3A8A] focus:outline-none"
+                className="min-h-[32px] rounded-lg border border-stone-300 bg-[#F8FAFC] px-2 text-xs font-semibold text-[#1C1917] focus:border-[#1E3A8A] focus:outline-none"
               >
                 {PAGE_TRANSITIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -1557,7 +1744,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
         </div>
       </div>
 
-      {/* Scrollable Workspace with Clean Rectangular Computer Frame & Slide Sequence Dock */}
+      {/* Scrollable Word Sheet Workspace with Computer Rectangle & Slide Sequence Dock */}
       <div
         ref={viewportRef}
         onScroll={handleContainerScroll}
@@ -1569,14 +1756,14 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
           style={{ paddingBottom: `${scrollBottomSpacer}px` }}
           className="flex flex-col items-center gap-3"
         >
-          {/* Minimal Label Above Computer Screen Rectangle */}
+          {/* Minimal Label Above White Word Page / Computer Frame */}
           <div
             style={{ width: `${scaledWidth}px` }}
             className="flex items-center justify-between px-1 text-[11px] font-semibold text-[#1E3A8A]"
           >
             <div className="flex items-center gap-1.5">
               <Monitor className="h-3.5 w-3.5" />
-              <span>حدود شاشة الحاسوب — {activePage.title}</span>
+              <span>ورقة العمل ({activePage.title}) — حدود شاشة الحاسوب</span>
             </div>
             {activeSlide ? (
               <button
@@ -1598,12 +1785,12 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
               </button>
             ) : (
               <span className="text-[10px] text-stone-500">
-                ارفع صوراً لتعمل كشرائح تملأ شاشة الحاسوب
+                {bodyLocked ? 'نص الورقة مقفول' : 'اضغط على الورقة للكتابة'}
               </span>
             )}
           </div>
 
-          <div className="overflow-hidden rounded-md shadow-md">
+          <div className="overflow-hidden rounded-sm border border-stone-300 bg-white shadow-[0_4px_20px_rgba(0,0,0,0.08)]">
             {renderScaledStage()}
           </div>
 
@@ -1615,8 +1802,8 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
             {slides.length === 0 ? (
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs text-stone-600">
-                  لا توجد صور شرائح في <strong>{activePage.title}</strong> بعد.
-                  ارفع مجموعة صور لتصبح مساحة العمل وتنتقل بينها بإشارتك.
+                  ورقة بيضاء جاهزة للكتابة والتصميم، أو يمكنك رفع صور شرائح لتملأ
+                  الشاشة في <strong>{activePage.title}</strong>.
                 </p>
                 <button
                   type="button"
@@ -1624,19 +1811,18 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                   className="flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#1E3A8A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#172E6E]"
                 >
                   <ImagePlus className="h-4 w-4" />
-                  <span>رفع صور المشروع</span>
+                  <span>رفع صور الشرائح</span>
                 </button>
               </div>
             ) : (
               <div className="flex flex-col gap-2.5">
-                {/* Presentation Advance Signal Controls */}
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
                       disabled={!hasPrevSelectedSlide}
                       onClick={goToPrevSelectedSlide}
-                      className="flex min-h-[40px] items-center gap-1 rounded-xl border border-stone-300 bg-[#FBF9F5] px-3 py-1.5 text-xs font-semibold text-[#1C1917] transition-colors hover:bg-stone-100 disabled:opacity-40"
+                      className="flex min-h-[40px] items-center gap-1 rounded-xl border border-stone-300 bg-[#F8FAFC] px-3 py-1.5 text-xs font-semibold text-[#1C1917] transition-colors hover:bg-stone-100 disabled:opacity-40"
                     >
                       <ChevronRight className="h-4 w-4" />
                       <span>السابق</span>
@@ -1664,7 +1850,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                       <button
                         type="button"
                         onClick={selectAllSlides}
-                        className="min-h-[34px] rounded-lg border border-stone-200 bg-[#FBF9F5] px-2.5 text-[11px] font-semibold text-stone-700 hover:bg-stone-100"
+                        className="min-h-[34px] rounded-lg border border-stone-200 bg-[#F8FAFC] px-2.5 text-[11px] font-semibold text-stone-700 hover:bg-stone-100"
                       >
                         تحديد كل الصور
                       </button>
@@ -1681,7 +1867,6 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                   </div>
                 </div>
 
-                {/* Selectable Slide Images Filmstrip */}
                 <div className="flex items-center gap-2 overflow-x-auto pb-1">
                   {slides.map((slide, idx) => {
                     const isActive = idx === safeSlideIndex;
@@ -1710,7 +1895,6 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                           />
                         </button>
 
-                        {/* Include / Exclude Checkbox for Presentation Group */}
                         <button
                           type="button"
                           onClick={(e) => {
@@ -1731,7 +1915,6 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                           <Check className="h-3 w-3" />
                         </button>
 
-                        {/* Delete Slide Button */}
                         <button
                           type="button"
                           onClick={(e) => {
@@ -1744,7 +1927,6 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                           <X className="h-3 w-3" />
                         </button>
 
-                        {/* Slide Order & Quick Reorder Controls on Active Thumbnail */}
                         <div className="flex items-center justify-between bg-stone-900/75 px-1.5 py-0.5 text-[10px] font-bold text-white">
                           <button
                             type="button"
@@ -1782,6 +1964,172 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
         </div>
       </div>
 
+      {/* Word Sheet Direct Writing & Formatting Panel */}
+      {showWordEditor && !activeSlide && (
+        <div className="fixed right-3 bottom-3 left-3 z-40 mx-auto max-w-3xl rounded-2xl border border-stone-300 bg-white p-3 shadow-xl">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 pb-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-bold text-[#1E3A8A]">
+                تحرير ورقة وورد
+              </span>
+
+              <button
+                type="button"
+                disabled={bodyLocked}
+                onClick={() =>
+                  patchActivePage({
+                    bodyFontSize: Math.max(16, bodyFontSize - 2),
+                  })
+                }
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-stone-200 bg-[#F8FAFC] text-stone-700 disabled:opacity-40"
+                title="تصغير الخط"
+              >
+                <Minus className="h-3.5 w-3.5" />
+              </button>
+              <span className="min-w-[28px] text-center font-mono text-xs font-bold tabular-nums">
+                {bodyFontSize}
+              </span>
+              <button
+                type="button"
+                disabled={bodyLocked}
+                onClick={() =>
+                  patchActivePage({
+                    bodyFontSize: Math.min(84, bodyFontSize + 2),
+                  })
+                }
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-stone-200 bg-[#F8FAFC] text-stone-700 disabled:opacity-40"
+                title="تكبير الخط"
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
+
+              <button
+                type="button"
+                disabled={bodyLocked}
+                onClick={() => patchActivePage({ bodyBold: !bodyBold })}
+                className={`flex h-8 w-8 items-center justify-center rounded-lg border disabled:opacity-40 ${
+                  bodyBold
+                    ? 'border-[#1E3A8A] bg-[#1E3A8A] text-white'
+                    : 'border-stone-200 bg-[#F8FAFC] text-stone-700'
+                }`}
+                title="خط عريض"
+              >
+                <Bold className="h-3.5 w-3.5" />
+              </button>
+
+              <div className="flex items-center overflow-hidden rounded-lg border border-stone-200">
+                <button
+                  type="button"
+                  disabled={bodyLocked}
+                  onClick={() => patchActivePage({ bodyAlign: 'right' })}
+                  className={`flex h-8 w-8 items-center justify-center disabled:opacity-40 ${
+                    bodyAlign === 'right'
+                      ? 'bg-[#1E3A8A] text-white'
+                      : 'bg-[#F8FAFC] text-stone-700'
+                  }`}
+                  title="محاذاة لليمين"
+                >
+                  <AlignRight className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={bodyLocked}
+                  onClick={() => patchActivePage({ bodyAlign: 'center' })}
+                  className={`flex h-8 w-8 items-center justify-center border-x border-stone-200 disabled:opacity-40 ${
+                    bodyAlign === 'center'
+                      ? 'bg-[#1E3A8A] text-white'
+                      : 'bg-[#F8FAFC] text-stone-700'
+                  }`}
+                  title="توسيط"
+                >
+                  <AlignCenter className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={bodyLocked}
+                  onClick={() => patchActivePage({ bodyAlign: 'left' })}
+                  className={`flex h-8 w-8 items-center justify-center disabled:opacity-40 ${
+                    bodyAlign === 'left'
+                      ? 'bg-[#1E3A8A] text-white'
+                      : 'bg-[#F8FAFC] text-stone-700'
+                  }`}
+                  title="محاذاة لليسار"
+                >
+                  <AlignLeft className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1 px-1">
+                {COLOR_PALETTE.slice(0, 5).map((swatch) => (
+                  <button
+                    key={swatch.value}
+                    type="button"
+                    disabled={bodyLocked}
+                    title={swatch.label}
+                    onClick={() => patchActivePage({ bodyColor: swatch.value })}
+                    className={`h-6 w-6 rounded-full border-2 disabled:opacity-40 ${
+                      bodyColor === swatch.value
+                        ? 'scale-110 border-stone-900'
+                        : 'border-white shadow-sm'
+                    }`}
+                    style={{ backgroundColor: swatch.value }}
+                  />
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => patchActivePage({ bodyLocked: !bodyLocked })}
+                className={`flex min-h-[34px] items-center gap-1 rounded-lg px-2.5 text-xs font-semibold ${
+                  bodyLocked
+                    ? 'bg-[#B45309] text-white'
+                    : 'border border-stone-200 bg-[#F8FAFC] text-stone-700 hover:bg-stone-100'
+                }`}
+              >
+                {bodyLocked ? (
+                  <Lock className="h-3.5 w-3.5" />
+                ) : (
+                  <Unlock className="h-3.5 w-3.5" />
+                )}
+                <span>{bodyLocked ? 'فك قفل النص' : 'قفل النص'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  patchActivePage({ bodyText }, true);
+                  setShowWordEditor(false);
+                }}
+                className="flex min-h-[34px] items-center gap-1 rounded-lg bg-[#1E3A8A] px-3 text-xs font-semibold text-white"
+              >
+                <Check className="h-3.5 w-3.5" />
+                <span>تم</span>
+              </button>
+            </div>
+          </div>
+
+          <textarea
+            autoFocus={!bodyLocked}
+            readOnly={bodyLocked}
+            dir="rtl"
+            rows={4}
+            value={bodyText}
+            onChange={(e) =>
+              patchActivePage({ bodyText: e.target.value }, false)
+            }
+            onBlur={() => patchActivePage({ bodyText }, true)}
+            placeholder={
+              bodyLocked
+                ? 'النص مقفول حالياً — اضغط "فك قفل النص" للتعديل.'
+                : 'اكتب هنا مباشرة لتظهر الكتابة فوراً على الورقة البيضاء وعلى جميع الأجهزة…'
+            }
+            className="w-full resize-y rounded-xl border border-stone-200 bg-[#F8FAFC] p-3 text-base leading-relaxed text-[#1C1917] focus:border-[#1E3A8A] focus:bg-white focus:outline-none read-only:opacity-70"
+          />
+        </div>
+      )}
+
       {/* Icons Popover Picker */}
       {activePopover === 'icons' && (
         <div className="fixed top-28 right-4 left-4 z-40 mx-auto max-w-md rounded-2xl border border-stone-200 bg-white p-4 shadow-lg">
@@ -1804,7 +2152,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                 type="button"
                 onClick={() => addIconElement(name)}
                 title={label}
-                className="flex min-h-[44px] flex-col items-center justify-center gap-1 rounded-xl border border-stone-200 bg-[#FBF9F5] p-2 text-[#1E3A8A] hover:bg-stone-100"
+                className="flex min-h-[44px] flex-col items-center justify-center gap-1 rounded-xl border border-stone-200 bg-[#F8FAFC] p-2 text-[#1E3A8A] hover:bg-stone-100"
               >
                 <Icon className="h-5 w-5" />
                 <span className="truncate text-[10px] text-stone-600">
@@ -1837,7 +2185,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                 key={item.variant}
                 type="button"
                 onClick={() => addShapeElement(item.variant)}
-                className="min-h-[44px] rounded-xl border border-stone-200 bg-[#FBF9F5] px-3 py-2 text-xs font-semibold text-[#1C1917] hover:bg-stone-100"
+                className="min-h-[44px] rounded-xl border border-stone-200 bg-[#F8FAFC] px-3 py-2 text-xs font-semibold text-[#1C1917] hover:bg-stone-100"
               >
                 {item.label}
               </button>
@@ -1849,6 +2197,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
       {/* Selected Image Shape & Style Popover */}
       {selectedElement &&
         selectedElement.type === 'image' &&
+        !selectedElement.locked &&
         activePopover === 'image-style' && (
           <div className="fixed right-3 bottom-28 left-3 z-40 mx-auto max-w-lg rounded-2xl border border-stone-200 bg-white p-4 shadow-xl">
             <div className="mb-3 flex items-center justify-between border-b border-stone-100 pb-2">
@@ -1878,7 +2227,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                   className={`min-h-[38px] rounded-lg border px-2 text-xs font-semibold ${
                     (selectedElement.imageShape || 'rounded') === item.value
                       ? 'border-[#1E3A8A] bg-[#1E3A8A] text-white'
-                      : 'border-stone-200 bg-[#FBF9F5] text-stone-700'
+                      : 'border-stone-200 bg-[#F8FAFC] text-stone-700'
                   }`}
                 >
                   {item.label}
@@ -1897,7 +2246,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                         : 'contain',
                   })
                 }
-                className="min-h-[38px] rounded-lg border border-stone-200 bg-[#FBF9F5] px-3 text-xs font-semibold text-stone-700 hover:bg-stone-100"
+                className="min-h-[38px] rounded-lg border border-stone-200 bg-[#F8FAFC] px-3 text-xs font-semibold text-stone-700 hover:bg-stone-100"
               >
                 الملاءمة:{' '}
                 {selectedElement.imageFit === 'contain'
@@ -1912,7 +2261,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                     imageShadow: selectedElement.imageShadow === false,
                   })
                 }
-                className="min-h-[38px] rounded-lg border border-stone-200 bg-[#FBF9F5] px-3 text-xs font-semibold text-stone-700 hover:bg-stone-100"
+                className="min-h-[38px] rounded-lg border border-stone-200 bg-[#F8FAFC] px-3 text-xs font-semibold text-stone-700 hover:bg-stone-100"
               >
                 الظل: {selectedElement.imageShadow !== false ? 'مُفعّل' : 'بدون'}
               </button>
@@ -1924,7 +2273,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                     rotation: ((selectedElement.rotation ?? 0) + 15) % 360,
                   })
                 }
-                className="flex min-h-[38px] items-center gap-1 rounded-lg border border-stone-200 bg-[#FBF9F5] px-3 text-xs font-semibold text-stone-700 hover:bg-stone-100"
+                className="flex min-h-[38px] items-center gap-1 rounded-lg border border-stone-200 bg-[#F8FAFC] px-3 text-xs font-semibold text-stone-700 hover:bg-stone-100"
               >
                 <RotateCw className="h-3.5 w-3.5" />
                 <span>تدوير ({selectedElement.rotation ?? 0}°)</span>
@@ -1933,168 +2282,206 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
           </div>
         )}
 
-      {/* Selected Element Smooth Resize & Style Bar */}
+      {/* Selected Element Smooth Resize, Lock & Style Bar */}
       {selectedElement && (
         <div className="fixed right-3 bottom-3 left-3 z-40 mx-auto flex max-w-4xl flex-col gap-2 rounded-2xl border border-stone-200 bg-white/95 px-3 py-2.5 shadow-lg backdrop-blur-md">
-          <div className="flex items-center gap-2">
-            <span className="shrink-0 text-xs font-bold text-[#1E3A8A]">
-              الحجم
-            </span>
-
-            <button
-              type="button"
-              onClick={() =>
-                scaleElementUniformly(
-                  selectedElement,
-                  selectedElement.type === 'text'
-                    ? sliderValue - 4
-                    : Math.round(sliderValue * 0.88),
-                  true
-                )
-              }
-              aria-label="تصغير"
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-stone-200 bg-[#FBF9F5] text-stone-700 hover:bg-stone-100"
-            >
-              <Minus className="h-3.5 w-3.5" />
-            </button>
-
-            <input
-              type="range"
-              min={sliderMin}
-              max={sliderMax}
-              value={Math.max(sliderMin, Math.min(sliderMax, sliderValue))}
-              onPointerDown={() => setDraggingElementId(selectedElement.id)}
-              onTouchStart={() => setDraggingElementId(selectedElement.id)}
-              onChange={(e) =>
-                scaleElementUniformly(
-                  selectedElement,
-                  Number(e.target.value),
-                  false
-                )
-              }
-              onPointerUp={() => {
-                setDraggingElementId(null);
-                patchActiveElements(latestElementsRef.current, true);
-              }}
-              onTouchEnd={() => {
-                setDraggingElementId(null);
-                patchActiveElements(latestElementsRef.current, true);
-              }}
-              aria-label="شريط تغيير الحجم بسلاسة"
-              className="h-2 flex-1 cursor-pointer accent-[#1E3A8A]"
-            />
-
-            <button
-              type="button"
-              onClick={() =>
-                scaleElementUniformly(
-                  selectedElement,
-                  selectedElement.type === 'text'
-                    ? sliderValue + 4
-                    : Math.round(sliderValue * 1.12),
-                  true
-                )
-              }
-              aria-label="تكبير"
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-stone-200 bg-[#FBF9F5] text-stone-700 hover:bg-stone-100"
-            >
-              <Plus className="h-3.5 w-3.5" />
-            </button>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {selectedElement.type === 'image' && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setActivePopover((prev) =>
-                      prev === 'image-style' ? null : 'image-style'
-                    )
-                  }
-                  className={`flex min-h-[36px] items-center gap-1.5 rounded-xl px-3 py-1 text-xs font-semibold ${
-                    activePopover === 'image-style'
-                      ? 'bg-[#9A3412] text-white'
-                      : 'bg-[#1E3A8A] text-white'
-                  }`}
-                >
-                  <SlidersHorizontal className="h-3.5 w-3.5" />
-                  <span>شكل الصورة</span>
-                </button>
-              )}
-
-              {(selectedElement.type === 'text' ||
-                selectedElement.shapeVariant === 'callout') && (
-                <button
-                  type="button"
-                  onClick={() => setEditingTextId(selectedElement.id)}
-                  className="flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[#1E3A8A] px-3 py-1 text-xs font-semibold text-white"
-                >
-                  <Edit3 className="h-3.5 w-3.5" />
-                  <span>تعديل النص</span>
-                </button>
-              )}
-
-              {selectedElement.type !== 'image' && (
-                <div className="flex items-center gap-1.5 px-1">
-                  {COLOR_PALETTE.map((swatch) => (
-                    <button
-                      key={swatch.value}
-                      type="button"
-                      title={swatch.label}
-                      onClick={() =>
-                        updateElement(selectedElement.id, {
-                          color: swatch.value,
-                          borderColor: swatch.value,
-                          bgColor:
-                            selectedElement.shapeVariant === 'callout'
-                              ? '#FFFFFF'
-                              : swatch.bg,
-                        })
-                      }
-                      className={`h-6 w-6 rounded-full border-2 transition-transform ${
-                        selectedElement.color === swatch.value
-                          ? 'scale-110 border-stone-900'
-                          : 'border-white shadow-sm'
-                      }`}
-                      style={{ backgroundColor: swatch.value }}
-                    />
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={duplicateSelectedElement}
-                title="تكرار"
-                className="flex h-9 w-9 items-center justify-center rounded-xl border border-stone-200 bg-[#FBF9F5] text-stone-700 hover:bg-stone-100"
-              >
-                <Copy className="h-4 w-4" />
-              </button>
+          {selectedElement.locked ? (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[#B45309]">
+                <Lock className="h-4 w-4" />
+                <span>هذا العنصر مقفول ومثبت لحمايته من التحريك</span>
+              </div>
               <button
                 type="button"
                 onClick={() =>
-                  updateElement(selectedElement.id, {
-                    zIndex: getNextZIndex(),
-                  })
+                  updateElement(selectedElement.id, { locked: false }, true)
                 }
-                title="إحضار للأمام"
-                className="flex h-9 w-9 items-center justify-center rounded-xl border border-stone-200 bg-[#FBF9F5] text-stone-700 hover:bg-stone-100"
+                className="flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#B45309] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#92400E]"
               >
-                <Layers className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                onClick={deleteSelectedElement}
-                title="حذف"
-                className="flex h-9 w-9 items-center justify-center rounded-xl bg-red-50 text-red-700 hover:bg-red-100"
-              >
-                <Trash2 className="h-4 w-4" />
+                <Unlock className="h-3.5 w-3.5" />
+                <span>فك القفل</span>
               </button>
             </div>
-          </div>
+          ) : (
+            <>
+              <div className="flex items-center gap-2">
+                <span className="shrink-0 text-xs font-bold text-[#1E3A8A]">
+                  الحجم
+                </span>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    scaleElementUniformly(
+                      selectedElement,
+                      selectedElement.type === 'text'
+                        ? sliderValue - 4
+                        : Math.round(sliderValue * 0.88),
+                      true
+                    )
+                  }
+                  aria-label="تصغير"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-stone-200 bg-[#F8FAFC] text-stone-700 hover:bg-stone-100"
+                >
+                  <Minus className="h-3.5 w-3.5" />
+                </button>
+
+                <input
+                  type="range"
+                  min={sliderMin}
+                  max={sliderMax}
+                  value={Math.max(sliderMin, Math.min(sliderMax, sliderValue))}
+                  onPointerDown={() => setDraggingElementId(selectedElement.id)}
+                  onTouchStart={() => setDraggingElementId(selectedElement.id)}
+                  onChange={(e) =>
+                    scaleElementUniformly(
+                      selectedElement,
+                      Number(e.target.value),
+                      false
+                    )
+                  }
+                  onPointerUp={() => {
+                    setDraggingElementId(null);
+                    patchActiveElements(latestElementsRef.current, true);
+                  }}
+                  onTouchEnd={() => {
+                    setDraggingElementId(null);
+                    patchActiveElements(latestElementsRef.current, true);
+                  }}
+                  aria-label="شريط تغيير الحجم بسلاسة"
+                  className="h-2 flex-1 cursor-pointer accent-[#1E3A8A]"
+                />
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    scaleElementUniformly(
+                      selectedElement,
+                      selectedElement.type === 'text'
+                        ? sliderValue + 4
+                        : Math.round(sliderValue * 1.12),
+                      true
+                    )
+                  }
+                  aria-label="تكبير"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-stone-200 bg-[#F8FAFC] text-stone-700 hover:bg-stone-100"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {selectedElement.type === 'image' && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setActivePopover((prev) =>
+                          prev === 'image-style' ? null : 'image-style'
+                        )
+                      }
+                      className={`flex min-h-[36px] items-center gap-1.5 rounded-xl px-3 py-1 text-xs font-semibold ${
+                        activePopover === 'image-style'
+                          ? 'bg-[#9A3412] text-white'
+                          : 'bg-[#1E3A8A] text-white'
+                      }`}
+                    >
+                      <SlidersHorizontal className="h-3.5 w-3.5" />
+                      <span>شكل الصورة</span>
+                    </button>
+                  )}
+
+                  {(selectedElement.type === 'text' ||
+                    selectedElement.shapeVariant === 'callout') && (
+                    <button
+                      type="button"
+                      onClick={() => setEditingTextId(selectedElement.id)}
+                      className="flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[#1E3A8A] px-3 py-1 text-xs font-semibold text-white"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" />
+                      <span>تعديل النص</span>
+                    </button>
+                  )}
+
+                  {selectedElement.type !== 'image' && (
+                    <div className="flex items-center gap-1.5 px-1">
+                      {COLOR_PALETTE.map((swatch) => (
+                        <button
+                          key={swatch.value}
+                          type="button"
+                          title={swatch.label}
+                          onClick={() =>
+                            updateElement(selectedElement.id, {
+                              color: swatch.value,
+                              borderColor: swatch.value,
+                              bgColor:
+                                selectedElement.shapeVariant === 'callout'
+                                  ? '#FFFFFF'
+                                  : swatch.bg,
+                            })
+                          }
+                          className={`h-6 w-6 rounded-full border-2 transition-transform ${
+                            selectedElement.color === swatch.value
+                              ? 'scale-110 border-stone-900'
+                              : 'border-white shadow-sm'
+                          }`}
+                          style={{ backgroundColor: swatch.value }}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingTextId(null);
+                      setActivePopover(null);
+                      updateElement(
+                        selectedElement.id,
+                        { locked: true },
+                        true
+                      );
+                    }}
+                    title="قفل العنصر"
+                    className="flex h-9 items-center gap-1 rounded-xl border border-amber-300 bg-amber-50 px-2.5 text-xs font-semibold text-[#B45309] hover:bg-amber-100"
+                  >
+                    <Lock className="h-3.5 w-3.5" />
+                    <span>قفل</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={duplicateSelectedElement}
+                    title="تكرار"
+                    className="flex h-9 w-9 items-center justify-center rounded-xl border border-stone-200 bg-[#F8FAFC] text-stone-700 hover:bg-stone-100"
+                  >
+                    <Copy className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateElement(selectedElement.id, {
+                        zIndex: getNextZIndex(),
+                      })
+                    }
+                    title="إحضار للأمام"
+                    className="flex h-9 w-9 items-center justify-center rounded-xl border border-stone-200 bg-[#F8FAFC] text-stone-700 hover:bg-stone-100"
+                  >
+                    <Layers className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={deleteSelectedElement}
+                    title="حذف"
+                    className="flex h-9 w-9 items-center justify-center rounded-xl bg-red-50 text-red-700 hover:bg-red-100"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
         </div>
       )}
 

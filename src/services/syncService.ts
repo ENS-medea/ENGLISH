@@ -37,6 +37,12 @@ export const DEFAULT_PAGE: CanvasPage = {
   elements: [],
   slides: [],
   currentSlideIndex: 0,
+  bodyText: '',
+  bodyFontSize: 32,
+  bodyColor: '#1C1917',
+  bodyAlign: 'right',
+  bodyBold: false,
+  bodyLocked: false,
 };
 
 export const DEFAULT_CANVAS_STATE: CanvasState = {
@@ -132,6 +138,17 @@ function normalizeState(raw?: Partial<CanvasState> | null): CanvasState {
             elements: Array.isArray(p.elements) ? p.elements : [],
             slides,
             currentSlideIndex,
+            bodyText: typeof p.bodyText === 'string' ? p.bodyText : '',
+            bodyFontSize:
+              typeof p.bodyFontSize === 'number' ? p.bodyFontSize : 32,
+            bodyColor:
+              typeof p.bodyColor === 'string' ? p.bodyColor : '#1C1917',
+            bodyAlign:
+              p.bodyAlign === 'center' || p.bodyAlign === 'left'
+                ? p.bodyAlign
+                : 'right',
+            bodyBold: Boolean(p.bodyBold),
+            bodyLocked: Boolean(p.bodyLocked),
           };
         })
       : [DEFAULT_PAGE];

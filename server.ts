@@ -40,6 +40,7 @@ interface CanvasElement {
   borderColor?: string;
   opacity?: number;
   zIndex: number;
+  locked?: boolean;
 }
 
 interface ProjectSlide {
@@ -57,6 +58,12 @@ interface CanvasPage {
   elements: CanvasElement[];
   slides: ProjectSlide[];
   currentSlideIndex: number;
+  bodyText?: string;
+  bodyFontSize?: number;
+  bodyColor?: string;
+  bodyAlign?: 'right' | 'center' | 'left';
+  bodyBold?: boolean;
+  bodyLocked?: boolean;
 }
 
 interface CanvasState {
@@ -195,6 +202,7 @@ function sanitizeElement(raw: unknown): CanvasElement | null {
       typeof el.zIndex === 'number' && Number.isFinite(el.zIndex)
         ? Math.max(1, Math.min(10000, Math.round(el.zIndex)))
         : 1,
+    locked: typeof el.locked === 'boolean' ? el.locked : undefined,
   };
 }
 
@@ -264,6 +272,18 @@ function sanitizePage(raw: unknown, idx: number): CanvasPage | null {
     elements,
     slides,
     currentSlideIndex,
+    bodyText: typeof p.bodyText === 'string' ? p.bodyText.slice(0, 12000) : '',
+    bodyFontSize:
+      typeof p.bodyFontSize === 'number' && Number.isFinite(p.bodyFontSize)
+        ? Math.max(16, Math.min(96, Math.round(p.bodyFontSize)))
+        : 32,
+    bodyColor: typeof p.bodyColor === 'string' ? p.bodyColor.slice(0, 32) : '#1C1917',
+    bodyAlign:
+      p.bodyAlign === 'center' || p.bodyAlign === 'left'
+        ? p.bodyAlign
+        : 'right',
+    bodyBold: typeof p.bodyBold === 'boolean' ? p.bodyBold : false,
+    bodyLocked: typeof p.bodyLocked === 'boolean' ? p.bodyLocked : false,
   };
 }
 
