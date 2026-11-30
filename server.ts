@@ -17,7 +17,7 @@ const PRESENTER_PASSWORD = process.env.PRESENTER_PASSWORD || '123456';
 
 interface CanvasElement {
   id: string;
-  type: 'text' | 'icon' | 'shape';
+  type: 'text' | 'icon' | 'shape' | 'image';
   x: number;
   y: number;
   width: number;
@@ -28,6 +28,13 @@ interface CanvasElement {
   textAlign?: 'right' | 'center' | 'left';
   iconName?: string;
   shapeVariant?: string;
+  imageUrl?: string;
+  imageFit?: 'cover' | 'contain';
+  imageShape?: string;
+  imageBorderColor?: string;
+  imageBorderWidth?: number;
+  imageShadow?: boolean;
+  rotation?: number;
   color: string;
   bgColor?: string;
   borderColor?: string;
@@ -35,8 +42,16 @@ interface CanvasElement {
   zIndex: number;
 }
 
-interface CanvasState {
+interface CanvasPage {
+  id: string;
+  title: string;
+  transition: string;
   elements: CanvasElement[];
+}
+
+interface CanvasState {
+  pages: CanvasPage[];
+  currentPageIndex: number;
   viewport: {
     scrollRatio: number;
     syncActive: boolean;
@@ -50,7 +65,15 @@ interface CanvasState {
 }
 
 let serverCanvasState: CanvasState = {
-  elements: [],
+  pages: [
+    {
+      id: 'page_1',
+      title: 'صفحة 1',
+      transition: 'fade',
+      elements: [],
+    },
+  ],
+  currentPageIndex: 0,
   viewport: {
     scrollRatio: 0,
     syncActive: false,
@@ -70,7 +93,10 @@ function sanitizeElement(raw: unknown): CanvasElement | null {
   const el = raw as Partial<CanvasElement>;
   if (
     typeof el.id !== 'string' ||
-    (el.type !== 'text' && el.type !== 'icon' && el.type !== 'shape')
+    (el.type !== 'text' &&
+      el.type !== 'icon' &&
+      el.type !== 'shape' &&
+      el.type !== 'image')
   ) {
     return null;
   }
@@ -78,31 +104,141 @@ function sanitizeElement(raw: unknown): CanvasElement | null {
   return {
     id: el.id.slice(0, 64),
     type: el.type,
-    x: typeof el.x === 'number' && Number.isFinite(el.x) ? Math.max(4, Math.min(96, el.x)) : 50,
-    y: typeof el.y === 'number' && Number.isFinite(el.y) ? Math.max(0, Math.min(2750, el.y)) : 200,
-    width: typeof el.width === 'number' && Number.isFinite(el.width) ? Math.max(24, Math.min(900, el.width)) : 200,
-    height: typeof el.height === 'number' && Number.isFinite(el.height) ? Math.max(12, Math.min(900, el.height)) : 80,
+    x:
+      typeof el.x === 'number' && Number.isFinite(el.x)
+        ? Math.max(4, Math.min(96, el.x))
+        : 50,
+    y:
+      typeof el.y === 'number' && Number.isFinite(el.y)
+        ? Math.max(0, Math.min(2550, el.y))
+        : 200,
+    width:
+      typeof el.width === 'number' && Number.isFinite(el.width)
+        ? Math.max(24, Math.min(950, el.width))
+        : 200,
+    height:
+      typeof el.height === 'number' && Number.isFinite(el.height)
+        ? Math.max(12, Math.min(950, el.height))
+        : 80,
     text: typeof el.text === 'string' ? el.text.slice(0, 2000) : undefined,
-    fontSize: typeof el.fontSize === 'number' && Number.isFinite(el.fontSize) ? Math.max(12, Math.min(120, el.fontSize)) : undefined,
-    fontWeight: el.fontWeight === 'bold' ? 'bold' : el.fontWeight === 'normal' ? 'normal' : undefined,
-    textAlign: el.textAlign === 'left' || el.textAlign === 'center' || el.textAlign === 'right' ? el.textAlign : undefined,
-    iconName: typeof el.iconName === 'string' ? el.iconName.slice(0, 48) : undefined,
-    shapeVariant: typeof el.shapeVariant === 'string' ? el.shapeVariant.slice(0, 48) : undefined,
+    fontSize:
+      typeof el.fontSize === 'number' && Number.isFinite(el.fontSize)
+        ? Math.max(12, Math.min(120, el.fontSize))
+        : undefined,
+    fontWeight:
+      el.fontWeight === 'bold'
+        ? 'bold'
+        : el.fontWeight === 'normal'
+          ? 'normal'
+          : undefined,
+    textAlign:
+      el.textAlign === 'left' ||
+      el.textAlign === 'center' ||
+      el.textAlign === 'right'
+        ? el.textAlign
+        : undefined,
+    iconName:
+      typeof el.iconName === 'string' ? el.iconName.slice(0, 48) : undefined,
+    shapeVariant:
+      typeof el.shapeVariant === 'string'
+        ? el.shapeVariant.slice(0, 48)
+        : undefined,
+    imageUrl:
+      typeof el.imageUrl === 'string' ? el.imageUrl.slice(0, 300000) : undefined,
+    imageFit:
+      el.imageFit === 'contain' || el.imageFit === 'cover'
+        ? el.imageFit
+        : undefined,
+    imageShape:
+      typeof el.imageShape === 'string'
+        ? el.imageShape.slice(0, 32)
+        : undefined,
+    imageBorderColor:
+      typeof el.imageBorderColor === 'string'
+        ? el.imageBorderColor.slice(0, 32)
+        : undefined,
+    imageBorderWidth:
+      typeof el.imageBorderWidth === 'number' &&
+      Number.isFinite(el.imageBorderWidth)
+        ? Math.max(0, Math.min(16, el.imageBorderWidth))
+        : undefined,
+    imageShadow:
+      typeof el.imageShadow === 'boolean' ? el.imageShadow : undefined,
+    rotation:
+      typeof el.rotation === 'number' && Number.isFinite(el.rotation)
+        ? Math.max(-180, Math.min(180, el.rotation))
+        : undefined,
     color: typeof el.color === 'string' ? el.color.slice(0, 32) : '#1C1917',
-    bgColor: typeof el.bgColor === 'string' ? el.bgColor.slice(0, 32) : undefined,
-    borderColor: typeof el.borderColor === 'string' ? el.borderColor.slice(0, 32) : undefined,
-    opacity: typeof el.opacity === 'number' && Number.isFinite(el.opacity) ? Math.max(0.1, Math.min(1, el.opacity)) : 1,
-    zIndex: typeof el.zIndex === 'number' && Number.isFinite(el.zIndex) ? Math.max(1, Math.min(10000, Math.round(el.zIndex))) : 1,
+    bgColor:
+      typeof el.bgColor === 'string' ? el.bgColor.slice(0, 32) : undefined,
+    borderColor:
+      typeof el.borderColor === 'string'
+        ? el.borderColor.slice(0, 32)
+        : undefined,
+    opacity:
+      typeof el.opacity === 'number' && Number.isFinite(el.opacity)
+        ? Math.max(0.1, Math.min(1, el.opacity))
+        : 1,
+    zIndex:
+      typeof el.zIndex === 'number' && Number.isFinite(el.zIndex)
+        ? Math.max(1, Math.min(10000, Math.round(el.zIndex)))
+        : 1,
+  };
+}
+
+function sanitizePage(raw: unknown, idx: number): CanvasPage | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const p = raw as Partial<CanvasPage>;
+  if (typeof p.id !== 'string') return null;
+  const validTransitions = [
+    'fade',
+    'slide-up',
+    'slide-left',
+    'slide-right',
+    'zoom',
+    'flip',
+    'none',
+  ];
+  const transition =
+    typeof p.transition === 'string' && validTransitions.includes(p.transition)
+      ? p.transition
+      : 'fade';
+  const elements = Array.isArray(p.elements)
+    ? p.elements
+        .slice(0, 150)
+        .map(sanitizeElement)
+        .filter((item): item is CanvasElement => item !== null)
+    : [];
+
+  return {
+    id: p.id.slice(0, 64),
+    title:
+      typeof p.title === 'string' && p.title.trim()
+        ? p.title.slice(0, 48)
+        : `صفحة ${idx + 1}`,
+    transition,
+    elements,
   };
 }
 
 function sanitizeState(input: Partial<CanvasState>): CanvasState {
-  const elements = Array.isArray(input.elements)
-    ? input.elements
-        .slice(0, 150)
-        .map(sanitizeElement)
-        .filter((item): item is CanvasElement => item !== null)
-    : serverCanvasState.elements;
+  const rawPages = Array.isArray(input.pages)
+    ? input.pages
+        .slice(0, 40)
+        .map((p, idx) => sanitizePage(p, idx))
+        .filter((p): p is CanvasPage => p !== null)
+    : serverCanvasState.pages;
+
+  const pages =
+    rawPages.length > 0
+      ? rawPages
+      : [{ id: 'page_1', title: 'صفحة 1', transition: 'fade', elements: [] }];
+
+  const currentPageIndex =
+    typeof input.currentPageIndex === 'number' &&
+    Number.isFinite(input.currentPageIndex)
+      ? Math.max(0, Math.min(pages.length - 1, Math.round(input.currentPageIndex)))
+      : Math.max(0, Math.min(pages.length - 1, serverCanvasState.currentPageIndex));
 
   const scrollRatio =
     typeof input.viewport?.scrollRatio === 'number' &&
@@ -127,11 +263,12 @@ function sanitizeState(input: Partial<CanvasState>): CanvasState {
 
   const laserY =
     typeof input.laser?.y === 'number' && Number.isFinite(input.laser.y)
-      ? Math.max(0, Math.min(2800, input.laser.y))
+      ? Math.max(0, Math.min(2600, input.laser.y))
       : serverCanvasState.laser.y;
 
   return {
-    elements,
+    pages,
+    currentPageIndex,
     viewport: {
       scrollRatio,
       syncActive,
@@ -147,7 +284,7 @@ function sanitizeState(input: Partial<CanvasState>): CanvasState {
 
 async function startServer() {
   const app = express();
-  app.use(express.json());
+  app.use(express.json({ limit: '32mb' }));
 
   app.post('/api/auth/login', (req, res) => {
     const password =
@@ -163,6 +300,62 @@ async function startServer() {
     res.status(401).json({
       error: 'كلمة المرور غير صحيحة.',
     });
+  });
+
+  app.post('/api/upload-image', async (req, res) => {
+    const serverKey = (
+      process.env.IMGBB_API_KEY ||
+      process.env.VITE_IMGBB_API_KEY ||
+      ''
+    ).trim();
+    if (!serverKey || serverKey === 'YOUR_IMGBB_API_KEY') {
+      res.status(400).json({
+        code: 'missing_key',
+        error: 'IMGBB_API_KEY not configured on server.',
+      });
+      return;
+    }
+    const image = typeof req.body?.image === 'string' ? req.body.image : '';
+    const name = typeof req.body?.name === 'string' ? req.body.name : 'slide_image';
+    if (!image) {
+      res.status(400).json({ error: 'Missing image payload.' });
+      return;
+    }
+
+    try {
+      const formData = new FormData();
+      formData.append('image', image);
+      formData.append('name', name);
+
+      const upstream = await fetch(
+        `https://api.imgbb.com/1/upload?key=${encodeURIComponent(serverKey)}`,
+        {
+          method: 'POST',
+          body: formData,
+        }
+      );
+      const json = (await upstream.json()) as {
+        success?: boolean;
+        data?: { url?: string; display_url?: string; delete_url?: string };
+        error?: { message?: string };
+      };
+      if (!upstream.ok || !json.success || !json.data) {
+        res.status(502).json({
+          code: 'imgbb_error',
+          error: json.error?.message || 'ImgBB upload failed.',
+        });
+        return;
+      }
+      res.json({
+        url: json.data.display_url || json.data.url,
+        deleteUrl: json.data.delete_url,
+      });
+    } catch {
+      res.status(502).json({
+        code: 'network_error',
+        error: 'Failed to connect to ImgBB.',
+      });
+    }
   });
 
   app.get('/api/state', (_req, res) => {

@@ -1,21 +1,12 @@
 /**
  * ============================================================================
- * FIREBASE CONFIGURATION (Project: clasty-zoom-ed03b)
+ * FIREBASE & IMGBB CONFIGURATION (Project: clasty-zoom-ed03b)
  * ============================================================================
- * Configured with your Firebase project credentials for Cloud Firestore
- * real-time synchronization and Analytics.
- *
- * Firestore Security Rules tip (Firebase Console -> Firestore Database -> Rules):
- * To allow any projector display to listen in real time while presenting:
- *
- *   rules_version = '2';
- *   service cloud.firestore {
- *     match /databases/{database}/documents {
- *       match /presentation/{docId} {
- *         allow read, write: if true; // Or restrict write if using Firebase Auth
- *       }
- *     }
- *   }
+ * 1. Firebase Cloud Firestore stores all canvas elements, uploaded ImgBB
+ *    image URLs, animation scenario steps, and live scroll/laser state.
+ * 2. ImgBB hosts uploaded images via https://api.imgbb.com/1/upload.
+ *    Get a free API key at https://api.imgbb.com/ and paste it below
+ *    (or set VITE_IMGBB_API_KEY in GitHub Actions / .env).
  * ============================================================================
  */
 
@@ -36,6 +27,14 @@ export const FIRESTORE_COLLECTION = "presentation";
 export const FIRESTORE_DOC_ID = "liveCanvas";
 
 /**
+ * ImgBB upload endpoint and API key.
+ * Replace "YOUR_IMGBB_API_KEY" with your free key from https://api.imgbb.com/
+ */
+export const IMGBB_UPLOAD_URL = "https://api.imgbb.com/1/upload";
+export const IMGBB_API_KEY: string =
+  import.meta.env.VITE_IMGBB_API_KEY || "YOUR_IMGBB_API_KEY";
+
+/**
  * Presenter access password for unlocking Controller Mode via the Lock button.
  */
 export const PRESENTER_PASSCODE = "123456";
@@ -45,5 +44,13 @@ export function isFirebaseConfigured(): boolean {
     Boolean(FIREBASE_CONFIG.apiKey) &&
     Boolean(FIREBASE_CONFIG.projectId) &&
     FIREBASE_CONFIG.projectId !== "YOUR_PROJECT_ID"
+  );
+}
+
+export function isImgbbConfigured(): boolean {
+  return (
+    Boolean(IMGBB_API_KEY) &&
+    IMGBB_API_KEY !== "YOUR_IMGBB_API_KEY" &&
+    IMGBB_API_KEY.trim().length > 8
   );
 }

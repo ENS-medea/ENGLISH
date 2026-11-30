@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import { motion } from 'motion/react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -15,6 +16,7 @@ import {
   Globe,
   GraduationCap,
   Heart,
+  ImageOff,
   Layers,
   Lightbulb,
   Microscope,
@@ -27,7 +29,11 @@ import {
 } from 'lucide-react';
 import { CanvasElement } from '../types/presentation';
 
-export const AVAILABLE_ICONS: { name: string; label: string; Icon: React.FC<{ className?: string; style?: React.CSSProperties }> }[] = [
+export const AVAILABLE_ICONS: {
+  name: string;
+  label: string;
+  Icon: React.FC<{ className?: string; style?: React.CSSProperties }>;
+}[] = [
   { name: 'star', label: 'نجمة', Icon: Star },
   { name: 'lightbulb', label: 'فكرة', Icon: Lightbulb },
   { name: 'book', label: 'بحث', Icon: BookOpen },
@@ -59,6 +65,7 @@ interface CanvasElementRendererProps {
   isSelected: boolean;
   isEditingText: boolean;
   isAuthenticated: boolean;
+  isBeingDragged: boolean;
   onPointerDown?: (e: React.PointerEvent) => void;
   onDoubleClick?: () => void;
   onTextChange?: (nextText: string) => void;
@@ -71,12 +78,19 @@ export const CanvasElementRenderer: React.FC<CanvasElementRendererProps> = ({
   isSelected,
   isEditingText,
   isAuthenticated,
+  isBeingDragged,
   onPointerDown,
   onDoubleClick,
   onTextChange,
   onTextBlur,
   onResizePointerDown,
 }) => {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [element.imageUrl]);
+
   const renderShape = () => {
     const fill = element.bgColor || 'rgba(30, 58, 138, 0.08)';
     const stroke = element.borderColor || element.color || '#1E3A8A';
@@ -98,7 +112,11 @@ export const CanvasElementRenderer: React.FC<CanvasElementRendererProps> = ({
         );
       case 'diamond':
         return (
-          <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="h-full w-full">
+          <svg
+            viewBox="0 0 100 100"
+            preserveAspectRatio="none"
+            className="h-full w-full"
+          >
             <polygon
               points="50,3 97,50 50,97 3,50"
               fill={fill}
@@ -109,7 +127,11 @@ export const CanvasElementRenderer: React.FC<CanvasElementRendererProps> = ({
         );
       case 'arrow-left':
         return (
-          <svg viewBox="0 0 140 60" preserveAspectRatio="none" className="h-full w-full">
+          <svg
+            viewBox="0 0 140 60"
+            preserveAspectRatio="none"
+            className="h-full w-full"
+          >
             <line
               x1="132"
               y1="30"
@@ -131,7 +153,11 @@ export const CanvasElementRenderer: React.FC<CanvasElementRendererProps> = ({
         );
       case 'arrow-right':
         return (
-          <svg viewBox="0 0 140 60" preserveAspectRatio="none" className="h-full w-full">
+          <svg
+            viewBox="0 0 140 60"
+            preserveAspectRatio="none"
+            className="h-full w-full"
+          >
             <line
               x1="8"
               y1="30"
@@ -232,12 +258,12 @@ export const CanvasElementRenderer: React.FC<CanvasElementRendererProps> = ({
           onChange={(e) => onTextChange?.(e.target.value)}
           onBlur={onTextBlur}
           onPointerDown={(e) => e.stopPropagation()}
-          className="h-full w-full resize-none rounded-lg bg-white/80 p-2 outline-2 outline-[#1E3A8A]"
+          className="h-full w-full resize-none rounded-lg bg-white/90 p-2 outline-2 outline-[#1E3A8A]"
           style={{
             color: element.color || '#1C1917',
             fontSize: element.fontSize || 28,
             fontWeight: element.fontWeight || 'bold',
-            textAlign: element.textAlign || 'right',
+            textAlign: element.textAlign || 'center',
           }}
         />
       );
@@ -261,7 +287,7 @@ export const CanvasElementRenderer: React.FC<CanvasElementRendererProps> = ({
             color: element.color || '#1C1917',
             fontSize: element.fontSize || 28,
             fontWeight: element.fontWeight || 'bold',
-            textAlign: element.textAlign || 'right',
+            textAlign: element.textAlign || 'center',
           }}
         >
           {element.text || 'نص جديد'}
@@ -270,21 +296,91 @@ export const CanvasElementRenderer: React.FC<CanvasElementRendererProps> = ({
     );
   };
 
+  const renderImage = () => {
+    const shape = element.imageShape || 'rounded';
+    const borderW = element.imageBorderWidth ?? (shape === 'frame' ? 4 : 0);
+    const borderC = element.imageBorderColor || '#FFFFFF';
+
+    let shapeClass = 'rounded-2xl';
+    let clipStyle: React.CSSProperties = {};
+
+    if (shape === 'rect') shapeClass = 'rounded-none';
+    else if (shape === 'rounded') shapeClass = 'rounded-2xl';
+    else if (shape === 'circle') shapeClass = 'rounded-full';
+    else if (shape === 'pill') shapeClass = 'rounded-[999px]';
+    else if (shape === 'frame') shapeClass = 'rounded-xl p-1.5 bg-white';
+    else if (shape === 'diamond') {
+      shapeClass = 'rounded-none';
+      clipStyle = {
+        clipPath: 'polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%)',
+      };
+    }
+
+    return (
+      <div
+        className={`relative h-full w-full overflow-hidden ${shapeClass} ${
+          element.imageShadow !== false ? 'shadow-lg' : ''
+        }`}
+        style={{
+          borderWidth: shape === 'frame' ? 1 : borderW,
+          borderStyle: 'solid',
+          borderColor: shape === 'frame' ? '#E7E5E4' : borderC,
+          ...clipStyle,
+        }}
+      >
+        {!imgFailed && element.imageUrl ? (
+          <img
+            src={element.imageUrl}
+            alt={element.text || 'صورة العرض'}
+            referrerPolicy="no-referrer"
+            draggable={false}
+            onError={() => setImgFailed(true)}
+            className={`h-full w-full select-none ${
+              shape === 'frame' ? 'rounded-lg' : ''
+            } ${
+              element.imageFit === 'contain' ? 'object-contain' : 'object-cover'
+            }`}
+          />
+        ) : (
+          <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 bg-stone-100 p-4 text-center text-stone-500">
+            <ImageOff className="h-6 w-6" />
+            <span className="text-xs">تعذر تحميل الصورة</span>
+          </div>
+        )}
+      </div>
+    );
+  };
+
   return (
-    <div
+    <motion.div
+      initial={{ opacity: 0, scale: 0.94 }}
+      animate={{
+        left: `${element.x}%`,
+        top: element.y,
+        width: element.width,
+        height: element.height,
+        x: '-50%',
+        opacity: element.opacity ?? 1,
+        scale: 1,
+        rotate: element.rotation ?? 0,
+      }}
+      transition={
+        isBeingDragged
+          ? { duration: 0 }
+          : {
+              type: 'spring',
+              stiffness: 290,
+              damping: 30,
+              mass: 0.55,
+            }
+      }
       onPointerDown={onPointerDown}
       onDoubleClick={onDoubleClick}
       style={{
-        left: `${element.x}%`,
-        top: `${element.y}px`,
-        width: `${element.width}px`,
         maxWidth: 'calc(100% - 16px)',
-        height: `${element.height}px`,
-        transform: 'translateX(-50%)',
         zIndex: element.zIndex,
-        opacity: element.opacity ?? 1,
       }}
-      className={`absolute select-none transition-shadow ${
+      className={`absolute select-none ${
         isAuthenticated ? 'cursor-move touch-none' : 'pointer-events-none'
       } ${
         isSelected && isAuthenticated
@@ -295,8 +391,8 @@ export const CanvasElementRenderer: React.FC<CanvasElementRendererProps> = ({
       {element.type === 'text' && renderText()}
       {element.type === 'icon' && renderIcon()}
       {element.type === 'shape' && renderShape()}
+      {element.type === 'image' && renderImage()}
 
-      {/* Resize handle on bottom-left corner (RTL-friendly) when selected */}
       {isSelected && isAuthenticated && (
         <div
           onPointerDown={(e) => {
@@ -304,9 +400,9 @@ export const CanvasElementRenderer: React.FC<CanvasElementRendererProps> = ({
             onResizePointerDown?.(e);
           }}
           title="تغيير الحجم"
-          className="absolute -bottom-2.5 -left-2.5 flex h-6 w-6 cursor-nwse-resize items-center justify-center rounded-full border-2 border-white bg-[#1E3A8A] shadow-md"
+          className="absolute -bottom-3 -left-3 flex h-7 w-7 cursor-nwse-resize items-center justify-center rounded-full border-2 border-white bg-[#1E3A8A] shadow-md"
         />
       )}
-    </div>
+    </motion.div>
   );
 };

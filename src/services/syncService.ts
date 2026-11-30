@@ -4,6 +4,7 @@ import {
   isSupported as isAnalyticsSupported,
 } from 'firebase/analytics';
 import {
+  initializeFirestore,
   getFirestore,
   doc,
   onSnapshot,
@@ -19,14 +20,23 @@ import {
 } from '../config/firebaseConfig';
 import {
   AuthSession,
+  CanvasPage,
   CanvasState,
   SyncTransportMode,
 } from '../types/presentation';
 
-export const CANVAS_HEIGHT = 2800;
+export const CANVAS_HEIGHT = 2600;
+
+export const DEFAULT_PAGE: CanvasPage = {
+  id: 'page_1',
+  title: 'صفحة 1',
+  transition: 'fade',
+  elements: [],
+};
 
 export const DEFAULT_CANVAS_STATE: CanvasState = {
-  elements: [],
+  pages: [DEFAULT_PAGE],
+  currentPageIndex: 0,
   viewport: {
     scrollRatio: 0,
     syncActive: false,
@@ -39,7 +49,7 @@ export const DEFAULT_CANVAS_STATE: CanvasState = {
   updatedAt: Date.now(),
 };
 
-const LOCAL_STORAGE_KEY = 'arabic_interactive_canvas_state_v2';
+const LOCAL_STORAGE_KEY = 'arabic_interactive_canvas_pages_v1';
 const AUTH_STORAGE_KEY = 'arabic_interactive_canvas_auth_v1';
 const BROADCAST_CHANNEL_NAME = 'arabic_interactive_canvas_sync';
 
@@ -50,7 +60,13 @@ function ensureFirebaseInitialized(): { app: FirebaseApp; db: Firestore } {
   if (!firebaseApp) {
     firebaseApp =
       getApps().length > 0 ? getApps()[0] : initializeApp(FIREBASE_CONFIG);
-    firestoreDb = getFirestore(firebaseApp);
+    try {
+      firestoreDb = initializeFirestore(firebaseApp, {
+        ignoreUndefinedProperties: true,
+      });
+    } catch {
+      firestoreDb = getFirestore(firebaseApp);
+    }
 
     if (typeof window !== 'undefined') {
       void isAnalyticsSupported().then((supported) => {
@@ -67,10 +83,30 @@ function ensureFirebaseInitialized(): { app: FirebaseApp; db: Firestore } {
   return { app: firebaseApp, db: firestoreDb! };
 }
 
+function stripUndefined<T>(obj: T): T {
+  return JSON.parse(JSON.stringify(obj)) as T;
+}
+
 function normalizeState(raw?: Partial<CanvasState> | null): CanvasState {
   if (!raw) return DEFAULT_CANVAS_STATE;
+  const pages =
+    Array.isArray(raw.pages) && raw.pages.length > 0
+      ? raw.pages.map((p, idx) => ({
+          id: p.id || `page_${idx + 1}`,
+          title: p.title || `صفحة ${idx + 1}`,
+          transition: p.transition || 'fade',
+          elements: Array.isArray(p.elements) ? p.elements : [],
+        }))
+      : [DEFAULT_PAGE];
+
+  const currentPageIndex =
+    typeof raw.currentPageIndex === 'number'
+      ? Math.max(0, Math.min(pages.length - 1, raw.currentPageIndex))
+      : 0;
+
   return {
-    elements: Array.isArray(raw.elements) ? raw.elements : [],
+    pages,
+    currentPageIndex,
     viewport: {
       ...DEFAULT_CANVAS_STATE.viewport,
       ...(raw.viewport ?? {}),
@@ -121,6 +157,8 @@ class CanvasSyncService {
   private firestoreActive = false;
   private reconnectTimer: number | null = null;
   private firestoreWriteTimer: number | null = null;
+  private wsThrottleTimer: number | null = null;
+  private lastLocalPatchAt = 0;
   private initialized = false;
   private sessionToken: string | null = null;
 
@@ -158,9 +196,11 @@ class CanvasSyncService {
     };
   }
 
-  private notifyState(nextState: CanvasState): void {
+  private notifyState(nextState: CanvasState, persistLocal = true): void {
     this.latestState = nextState;
-    writeLocalState(nextState);
+    if (persistLocal) {
+      writeLocalState(nextState);
+    }
     this.stateListeners.forEach((cb) => cb(nextState));
   }
 
@@ -177,7 +217,7 @@ class CanvasSyncService {
     if (typeof BroadcastChannel !== 'undefined') {
       this.broadcastChannel = new BroadcastChannel(BROADCAST_CHANNEL_NAME);
       this.broadcastChannel.onmessage = (event: MessageEvent<CanvasState>) => {
-        if (event.data && Array.isArray(event.data.elements)) {
+        if (event.data && Array.isArray(event.data.pages)) {
           this.notifyState(normalizeState(event.data));
         }
       };
@@ -188,7 +228,7 @@ class CanvasSyncService {
         if (event.key === LOCAL_STORAGE_KEY && event.newValue) {
           try {
             const parsed = JSON.parse(event.newValue) as Partial<CanvasState>;
-            this.notifyState(normalizeState(parsed));
+            this.notifyState(normalizeState(parsed), false);
           } catch {
             // Ignore malformed JSON
           }
@@ -213,9 +253,19 @@ class CanvasSyncService {
         (snapshot) => {
           this.firestoreActive = true;
           this.notifyTransport('firebase', true);
+          if (snapshot.metadata.hasPendingWrites) return;
           if (snapshot.exists()) {
             const value = snapshot.data() as Partial<CanvasState>;
-            this.notifyState(normalizeState(value));
+            if (
+              typeof value.updatedAt === 'number' &&
+              value.updatedAt <= this.latestState.updatedAt &&
+              Date.now() - this.lastLocalPatchAt < 1000
+            ) {
+              return;
+            }
+            if (Array.isArray(value.pages)) {
+              this.notifyState(normalizeState(value));
+            }
           }
         },
         () => {
@@ -302,15 +352,27 @@ class CanvasSyncService {
     try {
       const { db } = ensureFirebaseInitialized();
       const docRef = doc(db, FIRESTORE_COLLECTION, FIRESTORE_DOC_ID);
-      void setDoc(docRef, state, { merge: true })
+      void setDoc(docRef, stripUndefined(state))
         .then(() => {
           this.notifyTransport('firebase', true);
         })
         .catch(() => {
-          // Keep WebSocket & BroadcastChannel uninterrupted if Firestore rules restrict writes
+          // Keep WebSocket & BroadcastChannel uninterrupted
         });
     } catch {
       // Ignore
+    }
+  }
+
+  private sendWs(state: CanvasState): void {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(
+        JSON.stringify({
+          type: 'state:update',
+          token: this.sessionToken,
+          payload: state,
+        })
+      );
     }
   }
 
@@ -318,8 +380,18 @@ class CanvasSyncService {
     partial: Partial<Omit<CanvasState, 'updatedAt'>>,
     immediateCloudSync = true
   ): void {
+    const nextPages = partial.pages ?? this.latestState.pages;
+    const nextIdx =
+      typeof partial.currentPageIndex === 'number'
+        ? Math.max(0, Math.min(nextPages.length - 1, partial.currentPageIndex))
+        : Math.max(
+            0,
+            Math.min(nextPages.length - 1, this.latestState.currentPageIndex)
+          );
+
     const nextState: CanvasState = {
-      elements: partial.elements ?? this.latestState.elements,
+      pages: nextPages,
+      currentPageIndex: nextIdx,
       viewport: {
         ...this.latestState.viewport,
         ...(partial.viewport ?? {}),
@@ -331,26 +403,28 @@ class CanvasSyncService {
       updatedAt: Date.now(),
     };
 
-    // Immediate optimistic local update
-    this.notifyState(nextState);
+    this.lastLocalPatchAt = Date.now();
+    this.notifyState(nextState, immediateCloudSync);
 
-    // BroadcastChannel for cross-tab sync
-    if (this.broadcastChannel) {
-      this.broadcastChannel.postMessage(nextState);
+    if (immediateCloudSync) {
+      if (this.broadcastChannel) {
+        this.broadcastChannel.postMessage(nextState);
+      }
+      if (this.wsThrottleTimer) {
+        window.clearTimeout(this.wsThrottleTimer);
+        this.wsThrottleTimer = null;
+      }
+      this.sendWs(nextState);
+    } else if (!this.wsThrottleTimer) {
+      this.wsThrottleTimer = window.setTimeout(() => {
+        this.wsThrottleTimer = null;
+        if (this.broadcastChannel) {
+          this.broadcastChannel.postMessage(this.latestState);
+        }
+        this.sendWs(this.latestState);
+      }, 28);
     }
 
-    // WebSocket broadcast for cross-device preview sync
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send(
-        JSON.stringify({
-          type: 'state:update',
-          token: this.sessionToken,
-          payload: nextState,
-        })
-      );
-    }
-
-    // Persist to Firebase Firestore (throttled during continuous drag/pan)
     if (isFirebaseConfigured()) {
       if (this.firestoreWriteTimer) {
         window.clearTimeout(this.firestoreWriteTimer);
