@@ -28,7 +28,6 @@ import {
   CANVAS_HEIGHT,
   DEFAULT_PAGE,
   DESIGN_WIDTH,
-  PX_PER_CM,
   SCREEN_HEIGHT,
 } from '../services/syncService';
 import {
@@ -43,6 +42,7 @@ import {
 import {
   AVAILABLE_ICONS,
   CanvasElementRenderer,
+  ResizeHandleType,
 } from './CanvasElementRenderer';
 import { ImageModal } from './ImageModal';
 
@@ -97,13 +97,6 @@ const PAGE_TRANSITIONS: { value: PageTransitionType; label: string }[] = [
   { value: 'flip', label: 'التفاف ناعم' },
   { value: 'none', label: 'انتقال فوري' },
 ];
-
-const TOTAL_WIDTH_CM = Math.floor(DESIGN_WIDTH / PX_PER_CM); // 33 cm
-const TOTAL_HEIGHT_CM = Math.floor(CANVAS_HEIGHT / PX_PER_CM); // 57 cm
-
-function formatCm(px: number): string {
-  return (px / PX_PER_CM).toFixed(1);
-}
 
 function getPageVariants(transition: PageTransitionType) {
   switch (transition) {
@@ -199,16 +192,32 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
   const dragInfoRef = useRef<{
     mode: 'move-el' | 'resize-el' | 'pan-page' | 'laser';
     elementId?: string;
+    elementType?: CanvasElement['type'];
+    resizeHandle?: ResizeHandleType;
     startClientX: number;
     startClientY: number;
     origX: number;
     origY: number;
     origW: number;
     origH: number;
+    origFontSize: number;
     origScrollTop: number;
   } | null>(null);
 
-  // Measure workspace viewport so both phone and computer render the exact 1280px design canvas
+  const pages = state.pages.length > 0 ? state.pages : [DEFAULT_PAGE];
+  const safePageIndex = Math.max(
+    0,
+    Math.min(pages.length - 1, state.currentPageIndex)
+  );
+  const activePage: CanvasPage = pages[safePageIndex];
+  const elements = activePage.elements;
+
+  const latestElementsRef = useRef<CanvasElement[]>(elements);
+  latestElementsRef.current = elements;
+
+  const selectedElement =
+    elements.find((el) => el.id === selectedId) ?? null;
+
   useEffect(() => {
     const el = viewportRef.current;
     if (!el) return;
@@ -232,8 +241,8 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
 
   const frameHorizontalChrome = isAuthenticated
     ? viewportSize.width < 640
-      ? 44
-      : 84
+      ? 20
+      : 48
     : 0;
 
   const targetFrameWidth = isAuthenticated
@@ -248,22 +257,14 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
   const scaledHeight = Math.round(CANVAS_HEIGHT * stageScale);
   const scaledFirstScreenHeight = Math.round(SCREEN_HEIGHT * stageScale);
 
-  // Ensure vertical scroll span matches (CANVAS_HEIGHT - SCREEN_HEIGHT) * stageScale on phones and computers alike
   const scrollBottomSpacer = Math.max(
-    isAuthenticated ? 120 : 0,
-    Math.round(viewportSize.height - scaledFirstScreenHeight - (isAuthenticated ? 56 : 0))
+    isAuthenticated ? 140 : 0,
+    Math.round(
+      viewportSize.height -
+        scaledFirstScreenHeight -
+        (isAuthenticated ? 36 : 0)
+    )
   );
-
-  const pages = state.pages.length > 0 ? state.pages : [DEFAULT_PAGE];
-  const safePageIndex = Math.max(
-    0,
-    Math.min(pages.length - 1, state.currentPageIndex)
-  );
-  const activePage: CanvasPage = pages[safePageIndex];
-  const elements = activePage.elements;
-
-  const selectedElement =
-    elements.find((el) => el.id === selectedId) ?? null;
 
   // Smooth 60fps rAF scroll interpolation on connected viewer devices
   useEffect(() => {
@@ -357,6 +358,9 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
     pagePatch: Partial<CanvasPage>,
     immediate = true
   ) => {
+    if (pagePatch.elements) {
+      latestElementsRef.current = pagePatch.elements;
+    }
     const nextPages = pages.map((p, idx) =>
       idx === safePageIndex ? { ...p, ...pagePatch } : p
     );
@@ -421,15 +425,17 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
   };
 
   const getNextZIndex = () =>
-    elements.reduce((max, el) => Math.max(max, el.zIndex), 0) + 1;
+    latestElementsRef.current.reduce((max, el) => Math.max(max, el.zIndex), 0) +
+    1;
 
-  // Spawn inside the currently active 1280x720 computer viewport window
   const getSpawnPosition = (h: number) => {
     const container = viewportRef.current;
-    const logicalTop = container ? container.scrollTop / Math.max(0.1, stageScale) : 0;
+    const logicalTop = container
+      ? container.scrollTop / Math.max(0.1, stageScale)
+      : 0;
     const cy = logicalTop + SCREEN_HEIGHT / 2;
-    const jitterX = (elements.length % 3) * 5 - 5;
-    const jitterY = (elements.length % 4) * 24 - 36;
+    const jitterX = (latestElementsRef.current.length % 3) * 5 - 5;
+    const jitterY = (latestElementsRef.current.length % 4) * 24 - 36;
     return {
       x: Math.max(15, Math.min(85, 50 + jitterX)),
       y: Math.round(
@@ -457,15 +463,15 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
       color: '#1C1917',
       zIndex: getNextZIndex(),
     };
-    patchActivePage({ elements: [...elements, nextEl] }, true);
+    patchActivePage({ elements: [...latestElementsRef.current, nextEl] }, true);
     setSelectedId(id);
     setEditingTextId(id);
     setActivePopover(null);
   };
 
   const addIconElement = (iconName: string) => {
-    const w = 120;
-    const h = 120;
+    const w = 130;
+    const h = 130;
     const pos = getSpawnPosition(h);
     const id = `el_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const nextEl: CanvasElement = {
@@ -479,7 +485,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
       color: '#1E3A8A',
       zIndex: getNextZIndex(),
     };
-    patchActivePage({ elements: [...elements, nextEl] }, true);
+    patchActivePage({ elements: [...latestElementsRef.current, nextEl] }, true);
     setSelectedId(id);
     setEditingTextId(null);
     setActivePopover(null);
@@ -510,7 +516,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
       textAlign: isCallout ? 'center' : undefined,
       zIndex: getNextZIndex(),
     };
-    patchActivePage({ elements: [...elements, nextEl] }, true);
+    patchActivePage({ elements: [...latestElementsRef.current, nextEl] }, true);
     setSelectedId(id);
     setEditingTextId(isCallout ? id : null);
     setActivePopover(null);
@@ -542,7 +548,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
       color: '#1C1917',
       zIndex: getNextZIndex(),
     };
-    patchActivePage({ elements: [...elements, nextEl] }, true);
+    patchActivePage({ elements: [...latestElementsRef.current, nextEl] }, true);
     setSelectedId(id);
     setActivePopover(null);
   };
@@ -552,13 +558,50 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
     patch: Partial<CanvasElement>,
     immediate = true
   ) => {
-    const next = elements.map((el) => (el.id === id ? { ...el, ...patch } : el));
+    const next = latestElementsRef.current.map((el) =>
+      el.id === id ? { ...el, ...patch } : el
+    );
     patchActivePage({ elements: next }, immediate);
+  };
+
+  const scaleElementUniformly = (
+    el: CanvasElement,
+    nextFontSizeOrWidth: number,
+    immediate: boolean
+  ) => {
+    if (el.type === 'text') {
+      const prevFont = Math.max(12, el.fontSize || 42);
+      const clampedFont = Math.round(
+        Math.max(16, Math.min(140, nextFontSizeOrWidth))
+      );
+      const ratio = clampedFont / prevFont;
+      const nextW = Math.round(
+        Math.max(140, Math.min(DESIGN_WIDTH - 20, el.width * ratio))
+      );
+      const nextH = Math.round(
+        Math.max(56, Math.min(640, el.height * ratio))
+      );
+      updateElement(
+        el.id,
+        { fontSize: clampedFont, width: nextW, height: nextH },
+        immediate
+      );
+      return;
+    }
+
+    const aspect = el.height / Math.max(1, el.width);
+    const nextW = Math.round(
+      Math.max(48, Math.min(DESIGN_WIDTH - 20, nextFontSizeOrWidth))
+    );
+    const nextH = Math.round(Math.max(24, Math.min(1100, nextW * aspect)));
+    updateElement(el.id, { width: nextW, height: nextH }, immediate);
   };
 
   const deleteSelectedElement = () => {
     if (!selectedElement) return;
-    const next = elements.filter((el) => el.id !== selectedElement.id);
+    const next = latestElementsRef.current.filter(
+      (el) => el.id !== selectedElement.id
+    );
     patchActivePage({ elements: next }, true);
     setSelectedId(null);
     setEditingTextId(null);
@@ -575,7 +618,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
       y: Math.min(CANVAS_HEIGHT - selectedElement.height, selectedElement.y + 40),
       zIndex: getNextZIndex(),
     };
-    patchActivePage({ elements: [...elements, clone] }, true);
+    patchActivePage({ elements: [...latestElementsRef.current, clone] }, true);
     setSelectedId(id);
   };
 
@@ -644,6 +687,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
         origY: ly,
         origW: 0,
         origH: 0,
+        origFontSize: 42,
         origScrollTop: 0,
       };
       (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
@@ -673,6 +717,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
         origY: 0,
         origW: 0,
         origH: 0,
+        origFontSize: 42,
         origScrollTop: viewportRef.current.scrollTop,
       };
       (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
@@ -745,14 +790,88 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
     }
 
     if (drag.mode === 'resize-el' && drag.elementId) {
-      const dx = (drag.startClientX - clientX) / Math.max(0.1, stageScale);
+      const dx = (clientX - drag.startClientX) / Math.max(0.1, stageScale);
       const dy = (clientY - drag.startClientY) / Math.max(0.1, stageScale);
+      const handle = drag.resizeHandle || 'br';
+
+      if (handle === 'l' || handle === 'r') {
+        const sx = handle === 'r' ? 1 : -1;
+        const nextW = Math.round(
+          Math.max(60, Math.min(DESIGN_WIDTH - 20, drag.origW + sx * dx * 2))
+        );
+        scheduleSmoothUpdate(() => {
+          updateElement(drag.elementId!, { width: nextW }, false);
+        });
+        return;
+      }
+
+      const sx = handle === 'tr' || handle === 'br' ? 1 : -1;
+      const sy = handle === 'bl' || handle === 'br' ? 1 : -1;
+      const rawW = drag.origW + sx * dx * 2;
+      const rawH = drag.origH + sy * dy;
+
+      if (drag.elementType === 'shape') {
+        const nextW = Math.round(
+          Math.max(40, Math.min(DESIGN_WIDTH - 20, rawW))
+        );
+        const nextH = Math.round(Math.max(24, Math.min(1200, rawH)));
+        const nextY =
+          sy === -1
+            ? Math.round(
+                Math.max(
+                  0,
+                  Math.min(drag.origY + drag.origH - 24, drag.origY + (drag.origH - nextH))
+                )
+              )
+            : drag.origY;
+        scheduleSmoothUpdate(() => {
+          updateElement(
+            drag.elementId!,
+            { width: nextW, height: nextH, y: nextY },
+            false
+          );
+        });
+        return;
+      }
+
+      // Proportional smooth scaling for text, icons, and images on corner drag
+      const scaleW = rawW / Math.max(1, drag.origW);
+      const scaleH = rawH / Math.max(1, drag.origH);
+      const factor = Math.max(0.3, Math.min(4, (scaleW + scaleH) / 2));
+
       const nextW = Math.round(
-        Math.max(40, Math.min(DESIGN_WIDTH - 20, drag.origW + dx * 2))
+        Math.max(44, Math.min(DESIGN_WIDTH - 20, drag.origW * factor))
       );
-      const nextH = Math.round(Math.max(24, Math.min(1200, drag.origH + dy)));
+      const appliedFactor = nextW / Math.max(1, drag.origW);
+      const nextH = Math.round(
+        Math.max(28, Math.min(1200, drag.origH * appliedFactor))
+      );
+      const nextY =
+        sy === -1
+          ? Math.round(
+              Math.max(
+                0,
+                Math.min(
+                  drag.origY + drag.origH - 28,
+                  drag.origY + (drag.origH - nextH)
+                )
+              )
+            )
+          : drag.origY;
+
+      const patch: Partial<CanvasElement> = {
+        width: nextW,
+        height: nextH,
+        y: nextY,
+      };
+      if (drag.elementType === 'text') {
+        patch.fontSize = Math.round(
+          Math.max(16, Math.min(140, drag.origFontSize * appliedFactor))
+        );
+      }
+
       scheduleSmoothUpdate(() => {
-        updateElement(drag.elementId!, { width: nextW, height: nextH }, false);
+        updateElement(drag.elementId!, patch, false);
       });
     }
   };
@@ -788,7 +907,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
         true
       );
     } else if (mode === 'move-el' || mode === 'resize-el') {
-      patchActivePage({ elements }, true);
+      patchActivePage({ elements: latestElementsRef.current }, true);
     } else if (mode === 'laser') {
       onPatchState({ laser: state.laser }, true);
     }
@@ -806,17 +925,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
         : 'مزامنة محلية';
 
   const pageAnim = getPageVariants(activePage.transition || 'fade');
-  const cmStep = scaledWidth < 460 ? 5 : 2;
-  const horizontalTicks = Array.from(
-    { length: TOTAL_WIDTH_CM + 1 },
-    (_, i) => i
-  );
-  const verticalTicks = Array.from(
-    { length: TOTAL_HEIGHT_CM + 1 },
-    (_, i) => i
-  );
 
-  // Shared inner scaled 1280px coordinate board
   const renderScaledStage = () => (
     <div
       dir="ltr"
@@ -845,53 +954,31 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
             transformOrigin: 'top left',
           }}
           className={`absolute top-0 left-0 overflow-hidden bg-[#FBF9F5] ${
-            isAuthenticated ? 'presenter-grid' : ''
-          } ${
             isAuthenticated && state.viewport.syncActive
               ? 'touch-none'
               : 'touch-pan-y'
           }`}
         >
-          {/* Presenter-only calibrated computer boundary & fold guidelines */}
+          {/* Clean Rectangular Computer Screen Boundary (1280 x 720) in Presenter Mode */}
           {isAuthenticated && (
             <div
               className="pointer-events-none absolute inset-0 z-0"
               aria-hidden="true"
             >
-              {/* Subtle vertical center guide (16.9 cm) */}
-              <div className="absolute top-0 bottom-0 left-1/2 w-[1.5px] -translate-x-1/2 border-l border-dashed border-[#1E3A8A]/20" />
-
-              {/* Subtle center guide of first 16:9 screen (9.5 cm) */}
-              <div
-                style={{ top: `${SCREEN_HEIGHT / 2}px` }}
-                className="absolute right-0 left-0 h-[1.5px] border-t border-dashed border-[#1E3A8A]/20"
-              />
-
-              {/* End of 1st 16:9 Computer Screen (720px = 19.0 cm) */}
+              {/* Shaded area below the primary 16:9 computer screen rectangle */}
               <div
                 style={{ top: `${SCREEN_HEIGHT}px` }}
-                className="absolute right-0 left-0 border-t-[3px] border-dashed border-[#1E3A8A]/70"
-              >
-                <span
-                  dir="rtl"
-                  className="absolute -top-7 right-4 rounded bg-[#1E3A8A] px-2.5 py-0.5 text-sm font-bold text-white shadow-sm"
-                >
-                  نهاية شاشة الحاسوب الأولى — 19.0 سم (1280 × 720)
-                </span>
-              </div>
+                className="absolute right-0 bottom-0 left-0 bg-[#EFECE4]/70"
+              />
 
-              {/* End of 2nd 16:9 Computer Screen (1440px = 38.1 cm) */}
+              {/* Crisp Closed Rectangular Computer Screen Frame (0..1280 x 0..720) */}
               <div
-                style={{ top: `${SCREEN_HEIGHT * 2}px` }}
-                className="absolute right-0 left-0 border-t-[3px] border-dashed border-[#9A3412]/60"
-              >
-                <span
-                  dir="rtl"
-                  className="absolute -top-7 right-4 rounded bg-[#9A3412] px-2.5 py-0.5 text-sm font-bold text-white shadow-sm"
-                >
-                  نهاية الشاشة الثانية — 38.1 سم (1440 px)
-                </span>
-              </div>
+                style={{
+                  width: `${DESIGN_WIDTH}px`,
+                  height: `${SCREEN_HEIGHT}px`,
+                }}
+                className="absolute top-0 left-0 border-[6px] border-[#1E3A8A] bg-[#FBF9F5]"
+              />
             </div>
           )}
 
@@ -919,12 +1006,14 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                 dragInfoRef.current = {
                   mode: 'move-el',
                   elementId: el.id,
+                  elementType: el.type,
                   startClientX: e.clientX,
                   startClientY: e.clientY,
                   origX: el.x,
                   origY: el.y,
                   origW: el.width,
                   origH: el.height,
+                  origFontSize: el.fontSize || 42,
                   origScrollTop: 0,
                 };
                 boardRef.current?.setPointerCapture(e.pointerId);
@@ -944,20 +1033,23 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
               }
               onTextBlur={() => {
                 setEditingTextId(null);
-                patchActivePage({ elements }, true);
+                patchActivePage({ elements: latestElementsRef.current }, true);
               }}
-              onResizePointerDown={(e) => {
+              onResizePointerDown={(e, handle) => {
                 if (!isAuthenticated) return;
                 setDraggingElementId(el.id);
                 dragInfoRef.current = {
                   mode: 'resize-el',
                   elementId: el.id,
+                  elementType: el.type,
+                  resizeHandle: handle,
                   startClientX: e.clientX,
                   startClientY: e.clientY,
                   origX: el.x,
                   origY: el.y,
                   origW: el.width,
                   origH: el.height,
+                  origFontSize: el.fontSize || 42,
                   origScrollTop: 0,
                 };
                 boardRef.current?.setPointerCapture(e.pointerId);
@@ -965,7 +1057,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
             />
           ))}
 
-          {/* Live Virtual Laser Pointer inside 1280px coordinate space */}
+          {/* Live Virtual Laser Pointer */}
           {state.laser.active && (
             <motion.div
               animate={{
@@ -1016,10 +1108,17 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
     );
   }
 
-  // AUTHENTICATED PRESENTER VIEW: Docked toolbar + Framed 1280px Computer Boundary + cm Rulers
+  const sliderMin = selectedElement?.type === 'text' ? 16 : 60;
+  const sliderMax = selectedElement?.type === 'text' ? 140 : 1200;
+  const sliderValue = selectedElement
+    ? selectedElement.type === 'text'
+      ? Math.round(selectedElement.fontSize || 42)
+      : Math.round(selectedElement.width)
+    : 100;
+
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#E5E0D5] text-[#1C1917]">
-      {/* Docked Presenter Toolbars (never overlap the computer screen frame) */}
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#E8E4DB] text-[#1C1917]">
+      {/* Docked Presenter Toolbars */}
       <div className="z-30 shrink-0 border-b border-stone-300/90 bg-[#F4F0E8]/95 px-2.5 py-2 backdrop-blur-md">
         <div className="mx-auto flex max-w-6xl flex-col gap-1.5">
           {/* Primary Tools Bar */}
@@ -1251,11 +1350,11 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
         </div>
       </div>
 
-      {/* Scrollable Drafting Workspace with Scaled Computer Frame & Centimeter Rulers */}
+      {/* Scrollable Workspace with Clean Rectangular Computer Frame */}
       <div
         ref={viewportRef}
         onScroll={handleContainerScroll}
-        className={`flex-1 overflow-x-hidden overflow-y-auto px-2 py-3 sm:px-4 sm:py-4 ${
+        className={`flex-1 overflow-x-hidden overflow-y-auto px-2 py-3 sm:px-6 sm:py-5 ${
           state.viewport.syncActive ? 'cursor-ns-resize' : ''
         }`}
       >
@@ -1263,97 +1362,22 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
           style={{ paddingBottom: `${scrollBottomSpacer}px` }}
           className="flex flex-col items-center"
         >
-          {/* Computer Monitor Boundary Frame */}
-          <div className="rounded-xl border-2 border-[#1E3A8A] bg-white shadow-lg">
-            {/* Monitor Top Bezel Label */}
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-[10px] bg-[#1C1917] px-3 py-1.5 text-[11px] text-stone-200">
-              <div className="flex items-center gap-1.5 font-semibold">
-                <Monitor className="h-3.5 w-3.5 text-sky-300" />
-                <span>إطار حدود شاشة الحاسوب (16:9) — 33.9 × 19.0 سم</span>
-              </div>
-              <span className="font-mono text-[10px] text-stone-400 tabular-nums">
-                1280×720 • {Math.round(stageScale * 100)}%
-              </span>
+          {/* Minimal Label Above Computer Screen Rectangle */}
+          <div
+            style={{ width: `${scaledWidth}px` }}
+            className="mb-1.5 flex items-center justify-between px-1 text-[11px] font-semibold text-[#1E3A8A]"
+          >
+            <div className="flex items-center gap-1.5">
+              <Monitor className="h-3.5 w-3.5" />
+              <span>حدود شاشة الحاسوب</span>
             </div>
+            <span className="text-[10px] text-stone-500">
+              صمّم داخل المستطيل الأزرق ليطابق الحاسوب تماماً
+            </span>
+          </div>
 
-            {/* Top Horizontal Centimeter Ruler (0..33 cm) */}
-            <div className="flex border-b border-stone-300 bg-[#F4F0E8]">
-              <div className="flex h-5 w-6 shrink-0 items-center justify-center border-l border-stone-300 text-[9px] font-bold text-[#1E3A8A]">
-                سم
-              </div>
-              <div
-                dir="ltr"
-                style={{ width: `${scaledWidth}px` }}
-                className="relative h-5 overflow-hidden select-none"
-              >
-                {horizontalTicks.map((cm) => {
-                  const leftPx = cm * PX_PER_CM * stageScale;
-                  const showLabel = cm % cmStep === 0;
-                  return (
-                    <div
-                      key={cm}
-                      style={{ left: `${leftPx}px` }}
-                      className="absolute bottom-0 flex flex-col items-start"
-                    >
-                      {showLabel && (
-                        <span className="-translate-x-1/2 font-mono text-[8px] leading-none text-stone-600 tabular-nums">
-                          {cm}
-                        </span>
-                      )}
-                      <span
-                        className={`block w-px bg-stone-400 ${
-                          showLabel ? 'h-2 bg-stone-600' : 'h-1'
-                        }`}
-                      />
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Left Vertical Centimeter Ruler + Exact Scaled 1280px Computer Canvas */}
-            <div className="flex">
-              <div
-                style={{ height: `${scaledHeight}px` }}
-                className="relative w-6 shrink-0 overflow-hidden border-l border-stone-300 bg-[#F4F0E8] select-none"
-              >
-                {verticalTicks.map((cm) => {
-                  const topPx = cm * PX_PER_CM * stageScale;
-                  const isScreenBoundary = cm === 19 || cm === 38;
-                  const showLabel = cm % cmStep === 0 || isScreenBoundary;
-                  return (
-                    <div
-                      key={cm}
-                      style={{ top: `${topPx}px` }}
-                      className="absolute left-0 flex items-center"
-                    >
-                      <span
-                        className={`block h-px ${
-                          isScreenBoundary
-                            ? 'w-3 bg-[#1E3A8A]'
-                            : showLabel
-                              ? 'w-2 bg-stone-600'
-                              : 'w-1 bg-stone-400'
-                        }`}
-                      />
-                      {showLabel && (
-                        <span
-                          className={`mr-0.5 font-mono text-[8px] leading-none tabular-nums ${
-                            isScreenBoundary
-                              ? 'font-bold text-[#1E3A8A]'
-                              : 'text-stone-600'
-                          }`}
-                        >
-                          {cm}
-                        </span>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-
-              {renderScaledStage()}
-            </div>
+          <div className="overflow-hidden rounded-md shadow-md">
+            {renderScaledStage()}
           </div>
         </div>
       </div>
@@ -1426,7 +1450,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
       {selectedElement &&
         selectedElement.type === 'image' &&
         activePopover === 'image-style' && (
-          <div className="fixed right-3 bottom-24 left-3 z-40 mx-auto max-w-lg rounded-2xl border border-stone-200 bg-white p-4 shadow-xl">
+          <div className="fixed right-3 bottom-28 left-3 z-40 mx-auto max-w-lg rounded-2xl border border-stone-200 bg-white p-4 shadow-xl">
             <div className="mb-3 flex items-center justify-between border-b border-stone-100 pb-2">
               <span className="text-xs font-bold text-[#1C1917]">
                 شكل وإطار الصورة
@@ -1509,20 +1533,77 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
           </div>
         )}
 
-      {/* Selected Element Floating Inspector Bar with Live Centimeter Coordinates */}
+      {/* Selected Element Smooth Resize & Style Bar */}
       {selectedElement && (
-        <div className="fixed right-3 bottom-3 left-3 z-40 mx-auto flex max-w-4xl flex-col gap-1.5 rounded-2xl border border-stone-200 bg-white/95 px-3 py-2 shadow-lg backdrop-blur-md">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 pb-1 text-[11px] font-medium text-stone-600">
-            <span className="font-mono tabular-nums">
-              الموضع: س {formatCm((selectedElement.x / 100) * DESIGN_WIDTH)} سم • ص{' '}
-              {formatCm(selectedElement.y)} سم
+        <div className="fixed right-3 bottom-3 left-3 z-40 mx-auto flex max-w-4xl flex-col gap-2 rounded-2xl border border-stone-200 bg-white/95 px-3 py-2.5 shadow-lg backdrop-blur-md">
+          {/* Smooth Slider Row for Easy One-Thumb Resizing */}
+          <div className="flex items-center gap-2">
+            <span className="shrink-0 text-xs font-bold text-[#1E3A8A]">
+              الحجم
             </span>
-            <span className="font-mono tabular-nums">
-              الأبعاد: {formatCm(selectedElement.width)} ×{' '}
-              {formatCm(selectedElement.height)} سم
-            </span>
+
+            <button
+              type="button"
+              onClick={() =>
+                scaleElementUniformly(
+                  selectedElement,
+                  selectedElement.type === 'text'
+                    ? sliderValue - 4
+                    : Math.round(sliderValue * 0.88),
+                  true
+                )
+              }
+              aria-label="تصغير"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-stone-200 bg-[#FBF9F5] text-stone-700 hover:bg-stone-100"
+            >
+              <Minus className="h-3.5 w-3.5" />
+            </button>
+
+            <input
+              type="range"
+              min={sliderMin}
+              max={sliderMax}
+              value={Math.max(sliderMin, Math.min(sliderMax, sliderValue))}
+              onPointerDown={() => setDraggingElementId(selectedElement.id)}
+              onTouchStart={() => setDraggingElementId(selectedElement.id)}
+              onChange={(e) =>
+                scaleElementUniformly(
+                  selectedElement,
+                  Number(e.target.value),
+                  false
+                )
+              }
+              onPointerUp={() => {
+                setDraggingElementId(null);
+                patchActivePage({ elements: latestElementsRef.current }, true);
+              }}
+              onTouchEnd={() => {
+                setDraggingElementId(null);
+                patchActivePage({ elements: latestElementsRef.current }, true);
+              }}
+              aria-label="شريط تغيير الحجم بسلاسة"
+              className="h-2 flex-1 cursor-pointer accent-[#1E3A8A]"
+            />
+
+            <button
+              type="button"
+              onClick={() =>
+                scaleElementUniformly(
+                  selectedElement,
+                  selectedElement.type === 'text'
+                    ? sliderValue + 4
+                    : Math.round(sliderValue * 1.12),
+                  true
+                )
+              }
+              aria-label="تكبير"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-stone-200 bg-[#FBF9F5] text-stone-700 hover:bg-stone-100"
+            >
+              <Plus className="h-3.5 w-3.5" />
+            </button>
           </div>
 
+          {/* Action & Color Row */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
               {selectedElement.type === 'image' && (
@@ -1533,7 +1614,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                       prev === 'image-style' ? null : 'image-style'
                     )
                   }
-                  className={`flex min-h-[38px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold ${
+                  className={`flex min-h-[36px] items-center gap-1.5 rounded-xl px-3 py-1 text-xs font-semibold ${
                     activePopover === 'image-style'
                       ? 'bg-[#9A3412] text-white'
                       : 'bg-[#1E3A8A] text-white'
@@ -1549,70 +1630,12 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                 <button
                   type="button"
                   onClick={() => setEditingTextId(selectedElement.id)}
-                  className="flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#1E3A8A] px-3 py-1.5 text-xs font-semibold text-white"
+                  className="flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[#1E3A8A] px-3 py-1 text-xs font-semibold text-white"
                 >
                   <Edit3 className="h-3.5 w-3.5" />
                   <span>تعديل النص</span>
                 </button>
               )}
-
-              <button
-                type="button"
-                onClick={() => {
-                  if (selectedElement.type === 'text') {
-                    updateElement(selectedElement.id, {
-                      fontSize: Math.max(
-                        16,
-                        (selectedElement.fontSize || 42) - 4
-                      ),
-                    });
-                  } else {
-                    updateElement(selectedElement.id, {
-                      width: Math.max(
-                        40,
-                        Math.round(selectedElement.width * 0.85)
-                      ),
-                      height: Math.max(
-                        24,
-                        Math.round(selectedElement.height * 0.85)
-                      ),
-                    });
-                  }
-                }}
-                aria-label="تصغير"
-                className="flex h-9 w-9 items-center justify-center rounded-xl border border-stone-200 bg-[#FBF9F5] text-stone-700 hover:bg-stone-100"
-              >
-                <Minus className="h-4 w-4" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  if (selectedElement.type === 'text') {
-                    updateElement(selectedElement.id, {
-                      fontSize: Math.min(
-                        140,
-                        (selectedElement.fontSize || 42) + 4
-                      ),
-                    });
-                  } else {
-                    updateElement(selectedElement.id, {
-                      width: Math.min(
-                        DESIGN_WIDTH - 20,
-                        Math.round(selectedElement.width * 1.15)
-                      ),
-                      height: Math.min(
-                        1200,
-                        Math.round(selectedElement.height * 1.15)
-                      ),
-                    });
-                  }
-                }}
-                aria-label="تكبير"
-                className="flex h-9 w-9 items-center justify-center rounded-xl border border-stone-200 bg-[#FBF9F5] text-stone-700 hover:bg-stone-100"
-              >
-                <Plus className="h-4 w-4" />
-              </button>
 
               {selectedElement.type !== 'image' && (
                 <div className="flex items-center gap-1.5 px-1">

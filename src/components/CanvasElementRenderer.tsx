@@ -60,6 +60,8 @@ export const AVAILABLE_ICONS: {
   { name: 'arrow-right', label: 'سهم يمين', Icon: ArrowRight },
 ];
 
+export type ResizeHandleType = 'tl' | 'tr' | 'bl' | 'br' | 'l' | 'r';
+
 interface CanvasElementRendererProps {
   element: CanvasElement;
   stageScale: number;
@@ -71,7 +73,10 @@ interface CanvasElementRendererProps {
   onDoubleClick?: () => void;
   onTextChange?: (nextText: string) => void;
   onTextBlur?: () => void;
-  onResizePointerDown?: (e: React.PointerEvent) => void;
+  onResizePointerDown?: (
+    e: React.PointerEvent,
+    handle: ResizeHandleType
+  ) => void;
 }
 
 export const CanvasElementRenderer: React.FC<CanvasElementRendererProps> = ({
@@ -357,8 +362,23 @@ export const CanvasElementRenderer: React.FC<CanvasElementRendererProps> = ({
     );
   };
 
-  const inverseHandleScale = Math.min(2.8, 1 / Math.max(0.24, stageScale));
+  const inverseHandleScale = Math.min(2.6, 1 / Math.max(0.25, stageScale));
   const outlineWidth = Math.max(2, Math.round(2.5 / Math.max(0.25, stageScale)));
+  const showSideWidthHandles =
+    element.type === 'text' ||
+    element.type === 'image' ||
+    element.type === 'shape';
+
+  const cornerHandles: {
+    id: ResizeHandleType;
+    posClass: string;
+    cursorClass: string;
+  }[] = [
+    { id: 'tl', posClass: '-top-3 -left-3', cursorClass: 'cursor-nwse-resize' },
+    { id: 'tr', posClass: '-top-3 -right-3', cursorClass: 'cursor-nesw-resize' },
+    { id: 'bl', posClass: '-bottom-3 -left-3', cursorClass: 'cursor-nesw-resize' },
+    { id: 'br', posClass: '-bottom-3 -right-3', cursorClass: 'cursor-nwse-resize' },
+  ];
 
   return (
     <motion.div
@@ -404,16 +424,48 @@ export const CanvasElementRenderer: React.FC<CanvasElementRendererProps> = ({
       {element.type === 'shape' && renderShape()}
       {element.type === 'image' && renderImage()}
 
-      {isSelected && isAuthenticated && (
-        <div
-          onPointerDown={(e) => {
-            e.stopPropagation();
-            onResizePointerDown?.(e);
-          }}
-          title="تغيير الحجم"
-          style={{ transform: `scale(${inverseHandleScale})` }}
-          className="absolute -bottom-3 -left-3 flex h-7 w-7 cursor-nwse-resize items-center justify-center rounded-full border-2 border-white bg-[#1E3A8A] shadow-md"
-        />
+      {isSelected && isAuthenticated && !isEditingText && (
+        <>
+          {cornerHandles.map((h) => (
+            <div
+              key={h.id}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                onResizePointerDown?.(e, h.id);
+              }}
+              title="سحب لتغيير الحجم"
+              style={{ transform: `scale(${inverseHandleScale})` }}
+              className={`absolute ${h.posClass} ${h.cursorClass} z-20 flex h-6 w-6 touch-none items-center justify-center rounded-full border-2 border-[#1E3A8A] bg-white shadow-md`}
+            />
+          ))}
+
+          {showSideWidthHandles && (
+            <>
+              <div
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  onResizePointerDown?.(e, 'l');
+                }}
+                title="تعديل العرض"
+                style={{
+                  transform: `translateY(-50%) scale(${inverseHandleScale})`,
+                }}
+                className="absolute top-1/2 -left-2.5 z-20 h-7 w-2.5 cursor-ew-resize touch-none rounded-full border border-[#1E3A8A] bg-white shadow-sm"
+              />
+              <div
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  onResizePointerDown?.(e, 'r');
+                }}
+                title="تعديل العرض"
+                style={{
+                  transform: `translateY(-50%) scale(${inverseHandleScale})`,
+                }}
+                className="absolute top-1/2 -right-2.5 z-20 h-7 w-2.5 cursor-ew-resize touch-none rounded-full border border-[#1E3A8A] bg-white shadow-sm"
+              />
+            </>
+          )}
+        </>
       )}
     </motion.div>
   );
