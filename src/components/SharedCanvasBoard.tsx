@@ -16,10 +16,7 @@ import {
   Type,
   X,
 } from 'lucide-react';
-import {
-  CANVAS_HEIGHT,
-  CANVAS_WIDTH,
-} from '../services/syncService';
+import { CANVAS_HEIGHT } from '../services/syncService';
 import {
   CanvasElement,
   CanvasState,
@@ -85,7 +82,6 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
   );
   const [confirmClear, setConfirmClear] = useState(false);
 
-  // Drag / Resize / Pan refs
   const dragInfoRef = useRef<{
     mode: 'move-el' | 'resize-el' | 'pan-page' | 'laser';
     elementId?: string;
@@ -95,67 +91,29 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
     origY: number;
     origW: number;
     origH: number;
-    origScrollLeft: number;
     origScrollTop: number;
   } | null>(null);
 
   const selectedElement =
     state.elements.find((el) => el.id === selectedId) ?? null;
 
-  // Initial scroll centering on mount so 0.5 focusX is centered cleanly
-  useEffect(() => {
-    const container = viewportRef.current;
-    if (!container) return;
-    const targetLeft = Math.max(
-      0,
-      state.viewport.focusX * CANVAS_WIDTH - container.clientWidth / 2
-    );
-    const targetTop = Math.max(
-      0,
-      state.viewport.focusY * CANVAS_HEIGHT - container.clientHeight / 2
-    );
-    container.scrollTo({
-      left: targetLeft,
-      top: targetTop,
-      behavior: 'instant' as ScrollBehavior,
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // Follow presenter viewport movements on unauthenticated devices (and synced tabs)
+  // Follow presenter vertical scroll movements on connected devices (no horizontal motion)
   useEffect(() => {
     if (!state.viewport.syncActive) return;
-    // Skip applying remote scroll while the authenticated presenter is actively dragging/scrolling
     if (isAuthenticated && dragInfoRef.current?.mode === 'pan-page') return;
 
     const container = viewportRef.current;
     if (!container) return;
 
-    const targetLeft = Math.max(
-      0,
-      Math.min(
-        CANVAS_WIDTH - container.clientWidth,
-        state.viewport.focusX * CANVAS_WIDTH - container.clientWidth / 2
-      )
-    );
-    const targetTop = Math.max(
-      0,
-      Math.min(
-        CANVAS_HEIGHT - container.clientHeight,
-        state.viewport.focusY * CANVAS_HEIGHT - container.clientHeight / 2
-      )
-    );
+    const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
+    const targetTop = Math.round(state.viewport.scrollRatio * maxScroll);
 
-    if (
-      Math.abs(container.scrollLeft - targetLeft) < 3 &&
-      Math.abs(container.scrollTop - targetTop) < 3
-    ) {
+    if (Math.abs(container.scrollTop - targetTop) < 3) {
       return;
     }
 
     isRemoteScrollingRef.current = true;
     container.scrollTo({
-      left: targetLeft,
       top: targetTop,
       behavior: 'auto',
     });
@@ -165,22 +123,16 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
     }, 60);
 
     return () => window.clearTimeout(resetTimer);
-  }, [
-    state.viewport.focusX,
-    state.viewport.focusY,
-    state.viewport.syncActive,
-    isAuthenticated,
-  ]);
+  }, [state.viewport.scrollRatio, state.viewport.syncActive, isAuthenticated]);
 
-  const computeCurrentFocus = () => {
+  const computeScrollRatio = (): number => {
     const container = viewportRef.current;
-    if (!container) return { focusX: 0.5, focusY: 0.2 };
-    const centerX = container.scrollLeft + container.clientWidth / 2;
-    const centerY = container.scrollTop + container.clientHeight / 2;
-    return {
-      focusX: Math.max(0, Math.min(1, Number((centerX / CANVAS_WIDTH).toFixed(4)))),
-      focusY: Math.max(0, Math.min(1, Number((centerY / CANVAS_HEIGHT).toFixed(4)))),
-    };
+    if (!container) return 0;
+    const maxScroll = Math.max(1, container.scrollHeight - container.clientHeight);
+    return Math.max(
+      0,
+      Math.min(1, Number((container.scrollTop / maxScroll).toFixed(4)))
+    );
   };
 
   const handleContainerScroll = () => {
@@ -191,52 +143,51 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
       window.clearTimeout(scrollBroadcastTimerRef.current);
     }
 
-    const { focusX, focusY } = computeCurrentFocus();
+    const scrollRatio = computeScrollRatio();
     onPatchState(
       {
         viewport: {
           ...state.viewport,
-          focusX,
-          focusY,
+          scrollRatio,
         },
       },
       false
     );
 
     scrollBroadcastTimerRef.current = window.setTimeout(() => {
-      const latest = computeCurrentFocus();
       onPatchState(
         {
           viewport: {
             ...state.viewport,
-            focusX: latest.focusX,
-            focusY: latest.focusY,
+            scrollRatio: computeScrollRatio(),
           },
         },
         true
       );
-    }, 140);
+    }, 120);
   };
 
   const getNextZIndex = () =>
     state.elements.reduce((max, el) => Math.max(max, el.zIndex), 0) + 1;
 
-  const getSpawnPosition = (w: number, h: number) => {
+  const getSpawnPosition = (h: number) => {
     const container = viewportRef.current;
-    if (!container) return { x: 650, y: 320 };
-    const cx = container.scrollLeft + container.clientWidth / 2;
+    if (!container) return { x: 50, y: 240 };
     const cy = container.scrollTop + container.clientHeight / 2;
-    const jitter = (state.elements.length % 5) * 18 - 36;
+    const jitterX = (state.elements.length % 3) * 6 - 6;
+    const jitterY = (state.elements.length % 4) * 18 - 27;
     return {
-      x: Math.round(Math.max(20, Math.min(CANVAS_WIDTH - w - 20, cx - w / 2 + jitter))),
-      y: Math.round(Math.max(20, Math.min(CANVAS_HEIGHT - h - 20, cy - h / 2 + jitter))),
+      x: Math.max(15, Math.min(85, 50 + jitterX)),
+      y: Math.round(
+        Math.max(90, Math.min(CANVAS_HEIGHT - h - 40, cy - h / 2 + jitterY))
+      ),
     };
   };
 
   const addTextElement = () => {
-    const w = 320;
-    const h = 90;
-    const pos = getSpawnPosition(w, h);
+    const w = 280;
+    const h = 84;
+    const pos = getSpawnPosition(h);
     const id = `el_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const nextEl: CanvasElement = {
       id,
@@ -246,9 +197,9 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
       width: w,
       height: h,
       text: 'اكتب النص هنا',
-      fontSize: 30,
+      fontSize: 28,
       fontWeight: 'bold',
-      textAlign: 'right',
+      textAlign: 'center',
       color: '#1C1917',
       zIndex: getNextZIndex(),
     };
@@ -259,9 +210,9 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
   };
 
   const addIconElement = (iconName: string) => {
-    const w = 96;
-    const h = 96;
-    const pos = getSpawnPosition(w, h);
+    const w = 84;
+    const h = 84;
+    const pos = getSpawnPosition(h);
     const id = `el_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const nextEl: CanvasElement = {
       id,
@@ -281,11 +232,12 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
   };
 
   const addShapeElement = (variant: ShapeVariant) => {
-    const isLine = variant === 'line' || variant === 'arrow-left' || variant === 'arrow-right';
+    const isLine =
+      variant === 'line' || variant === 'arrow-left' || variant === 'arrow-right';
     const isCallout = variant === 'callout';
-    const w = isCallout ? 300 : isLine ? 240 : 180;
-    const h = variant === 'line' ? 28 : isLine ? 64 : isCallout ? 140 : 140;
-    const pos = getSpawnPosition(w, h);
+    const w = isCallout ? 280 : isLine ? 220 : 160;
+    const h = variant === 'line' ? 28 : isLine ? 60 : isCallout ? 130 : 130;
+    const pos = getSpawnPosition(h);
     const id = `el_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const nextEl: CanvasElement = {
       id,
@@ -299,7 +251,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
       bgColor: isCallout ? '#FFFFFF' : 'rgba(30, 58, 138, 0.09)',
       borderColor: '#1E3A8A',
       text: isCallout ? 'ملاحظة رئيسية' : undefined,
-      fontSize: isCallout ? 22 : undefined,
+      fontSize: isCallout ? 20 : undefined,
       fontWeight: isCallout ? 'bold' : undefined,
       textAlign: isCallout ? 'center' : undefined,
       zIndex: getNextZIndex(),
@@ -335,8 +287,8 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
     const clone: CanvasElement = {
       ...selectedElement,
       id,
-      x: Math.min(CANVAS_WIDTH - selectedElement.width, selectedElement.x + 28),
-      y: Math.min(CANVAS_HEIGHT - selectedElement.height, selectedElement.y + 28),
+      x: Math.min(92, selectedElement.x + 5),
+      y: Math.min(CANVAS_HEIGHT - selectedElement.height, selectedElement.y + 30),
       zIndex: getNextZIndex(),
     };
     onPatchState({ elements: [...state.elements, clone] }, true);
@@ -345,12 +297,10 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
 
   const toggleSyncPageMovement = () => {
     const nextActive = !state.viewport.syncActive;
-    const { focusX, focusY } = computeCurrentFocus();
     onPatchState(
       {
         viewport: {
-          focusX,
-          focusY,
+          scrollRatio: computeScrollRatio(),
           syncActive: nextActive,
         },
       },
@@ -359,7 +309,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
   };
 
   const toggleLaserMode = () => {
-    const pos = getSpawnPosition(10, 10);
+    const pos = getSpawnPosition(10);
     onPatchState(
       {
         laser: {
@@ -378,32 +328,39 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
 
     if (state.laser.active && boardRef.current) {
       const rect = boardRef.current.getBoundingClientRect();
-      const lx = Math.max(0, Math.min(CANVAS_WIDTH, e.clientX - rect.left));
+      const lxPct = Math.max(
+        0,
+        Math.min(100, ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100)
+      );
       const ly = Math.max(0, Math.min(CANVAS_HEIGHT, e.clientY - rect.top));
       dragInfoRef.current = {
         mode: 'laser',
         startClientX: e.clientX,
         startClientY: e.clientY,
-        origX: lx,
+        origX: lxPct,
         origY: ly,
         origW: 0,
         origH: 0,
-        origScrollLeft: 0,
         origScrollTop: 0,
       };
       (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
       onPatchState(
-        { laser: { active: true, x: Math.round(lx), y: Math.round(ly) } },
+        {
+          laser: {
+            active: true,
+            x: Number(lxPct.toFixed(2)),
+            y: Math.round(ly),
+          },
+        },
         false
       );
       return;
     }
 
-    // Deselect element when tapping empty canvas
     setSelectedId(null);
     setEditingTextId(null);
 
-    // If "تحريك الصفحة للجميع" is active, dragging the background pans the board live for all devices!
+    // Vertical-only pan when "تحريك الصفحة للجميع" is active
     if (state.viewport.syncActive && viewportRef.current) {
       dragInfoRef.current = {
         mode: 'pan-page',
@@ -413,7 +370,6 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
         origY: 0,
         origW: 0,
         origH: 0,
-        origScrollLeft: viewportRef.current.scrollLeft,
         origScrollTop: viewportRef.current.scrollTop,
       };
       (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
@@ -426,27 +382,32 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
 
     if (drag.mode === 'laser' && boardRef.current) {
       const rect = boardRef.current.getBoundingClientRect();
-      const lx = Math.max(0, Math.min(CANVAS_WIDTH, e.clientX - rect.left));
+      const lxPct = Math.max(
+        0,
+        Math.min(100, ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100)
+      );
       const ly = Math.max(0, Math.min(CANVAS_HEIGHT, e.clientY - rect.top));
       onPatchState(
-        { laser: { active: true, x: Math.round(lx), y: Math.round(ly) } },
+        {
+          laser: {
+            active: true,
+            x: Number(lxPct.toFixed(2)),
+            y: Math.round(ly),
+          },
+        },
         false
       );
       return;
     }
 
     if (drag.mode === 'pan-page' && viewportRef.current) {
-      const dx = e.clientX - drag.startClientX;
       const dy = e.clientY - drag.startClientY;
-      viewportRef.current.scrollLeft = drag.origScrollLeft - dx;
       viewportRef.current.scrollTop = drag.origScrollTop - dy;
 
-      const { focusX, focusY } = computeCurrentFocus();
       onPatchState(
         {
           viewport: {
-            focusX,
-            focusY,
+            scrollRatio: computeScrollRatio(),
             syncActive: true,
           },
         },
@@ -455,12 +416,11 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
       return;
     }
 
-    if (drag.mode === 'move-el' && drag.elementId) {
-      const dx = e.clientX - drag.startClientX;
+    if (drag.mode === 'move-el' && drag.elementId && boardRef.current) {
+      const boardWidth = Math.max(1, boardRef.current.clientWidth);
+      const dxPct = ((e.clientX - drag.startClientX) / boardWidth) * 100;
       const dy = e.clientY - drag.startClientY;
-      const nextX = Math.round(
-        Math.max(0, Math.min(CANVAS_WIDTH - drag.origW, drag.origX + dx))
-      );
+      const nextX = Number(Math.max(5, Math.min(95, drag.origX + dxPct)).toFixed(2));
       const nextY = Math.round(
         Math.max(0, Math.min(CANVAS_HEIGHT - drag.origH, drag.origY + dy))
       );
@@ -469,9 +429,10 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
     }
 
     if (drag.mode === 'resize-el' && drag.elementId) {
-      const dx = drag.startClientX - e.clientX; // RTL bottom-left resize drag
+      const dx = drag.startClientX - e.clientX;
       const dy = e.clientY - drag.startClientY;
-      const nextW = Math.round(Math.max(40, Math.min(1200, drag.origW + dx)));
+      const maxW = boardRef.current ? boardRef.current.clientWidth - 20 : 800;
+      const nextW = Math.round(Math.max(40, Math.min(maxW, drag.origW + dx)));
       const nextH = Math.round(Math.max(24, Math.min(900, drag.origH + dy)));
       updateElement(drag.elementId, { width: nextW, height: nextH }, false);
     }
@@ -484,16 +445,14 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
     try {
       (e.currentTarget as HTMLDivElement).releasePointerCapture(e.pointerId);
     } catch {
-      // Ignore if capture wasn't set
+      // Ignore if pointer capture wasn't active
     }
 
     if (mode === 'pan-page') {
-      const { focusX, focusY } = computeCurrentFocus();
       onPatchState(
         {
           viewport: {
-            focusX,
-            focusY,
+            scrollRatio: computeScrollRatio(),
             syncActive: state.viewport.syncActive,
           },
         },
@@ -519,13 +478,13 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
 
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-[#FBF9F5] text-[#1C1917]">
-      {/* Scrollable / Pannable Shared Canvas Viewport */}
+      {/* Strictly Vertical-Only Scrollable Viewport (Device Width, No Horizontal Scroll/Drag) */}
       <div
         ref={viewportRef}
         onScroll={handleContainerScroll}
-        className={`h-full w-full overflow-auto ${
+        className={`h-full w-full overflow-x-hidden overflow-y-auto ${
           isAuthenticated && state.viewport.syncActive
-            ? 'cursor-grab active:cursor-grabbing'
+            ? 'cursor-ns-resize'
             : ''
         }`}
       >
@@ -535,14 +494,14 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
           onPointerMove={handleBoardPointerMove}
           onPointerUp={handleBoardPointerUp}
           onPointerCancel={handleBoardPointerUp}
-          style={{ width: `${CANVAS_WIDTH}px`, height: `${CANVAS_HEIGHT}px` }}
-          className={`relative bg-[#FBF9F5] ${
+          style={{ height: `${CANVAS_HEIGHT}px` }}
+          className={`relative w-full overflow-hidden bg-[#FBF9F5] ${
             isAuthenticated ? 'presenter-grid' : ''
           } ${
-            isAuthenticated && state.viewport.syncActive ? 'touch-none' : ''
+            isAuthenticated && state.viewport.syncActive ? 'touch-none' : 'touch-pan-y'
           }`}
         >
-          {/* All Canvas Elements (Rendered identically on Main Screen & Presenter Screen) */}
+          {/* Canvas Elements (Identical on Main Interface & Presenter Mode) */}
           {state.elements.map((el) => (
             <CanvasElementRenderer
               key={el.id}
@@ -568,7 +527,6 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                   origY: el.y,
                   origW: el.width,
                   origH: el.height,
-                  origScrollLeft: 0,
                   origScrollTop: 0,
                 };
                 boardRef.current?.setPointerCapture(e.pointerId);
@@ -598,7 +556,6 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                   origY: el.y,
                   origW: el.width,
                   origH: el.height,
-                  origScrollLeft: 0,
                   origScrollTop: 0,
                 };
                 boardRef.current?.setPointerCapture(e.pointerId);
@@ -611,7 +568,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
             <div
               className="pointer-events-none absolute z-50 -translate-x-1/2 -translate-y-1/2 transition-[left,top] duration-75"
               style={{
-                left: `${state.laser.x}px`,
+                left: `${state.laser.x}%`,
                 top: `${state.laser.y}px`,
               }}
               aria-hidden="true"
@@ -623,7 +580,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
         </div>
       </div>
 
-      {/* UNAUTHENTICATED VIEW: Completely clean, ONLY the Lock Button */}
+      {/* UNAUTHENTICATED VIEW: Clean empty canvas with ONLY the Lock Button */}
       {!isAuthenticated && (
         <button
           type="button"
@@ -636,13 +593,11 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
         </button>
       )}
 
-      {/* AUTHENTICATED PRESENTER CONTROLS (Overlaid cleanly on top of the exact same screen) */}
+      {/* AUTHENTICATED PRESENTER CONTROLS */}
       {isAuthenticated && (
         <>
-          {/* Top Presenter Action Bar */}
           <div className="fixed top-3 right-3 left-3 z-40 mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2 rounded-2xl border border-stone-200 bg-white/95 p-2 shadow-sm backdrop-blur-md">
             <div className="flex flex-wrap items-center gap-1.5">
-              {/* Add Text */}
               <button
                 type="button"
                 onClick={addTextElement}
@@ -652,7 +607,6 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                 <span>إضافة نص</span>
               </button>
 
-              {/* Add Icon */}
               <button
                 type="button"
                 onClick={() =>
@@ -668,7 +622,6 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                 <span>أيقونات</span>
               </button>
 
-              {/* Add Shape */}
               <button
                 type="button"
                 onClick={() =>
@@ -686,7 +639,6 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                 <span>أشكال</span>
               </button>
 
-              {/* Add Callout Card */}
               <button
                 type="button"
                 onClick={() => addShapeElement('callout')}
@@ -696,7 +648,6 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                 <span>بطاقة</span>
               </button>
 
-              {/* Live Page Movement Sync Toggle */}
               <button
                 type="button"
                 onClick={toggleSyncPageMovement}
@@ -714,7 +665,6 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                 </span>
               </button>
 
-              {/* Laser Pointer Toggle */}
               <button
                 type="button"
                 onClick={toggleLaserMode}
@@ -834,7 +784,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
             </div>
           )}
 
-          {/* Selected Element Floating Inspector Bar at Bottom */}
+          {/* Selected Element Floating Inspector Bar */}
           {selectedElement && (
             <div className="fixed right-3 bottom-4 left-3 z-40 mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-2 rounded-2xl border border-stone-200 bg-white/95 px-3 py-2.5 shadow-lg backdrop-blur-md">
               <div className="flex flex-wrap items-center gap-1.5">
@@ -850,7 +800,6 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                   </button>
                 )}
 
-                {/* Font / Element Scale Down */}
                 <button
                   type="button"
                   onClick={() => {
@@ -863,8 +812,14 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                       });
                     } else {
                       updateElement(selectedElement.id, {
-                        width: Math.max(40, Math.round(selectedElement.width * 0.85)),
-                        height: Math.max(24, Math.round(selectedElement.height * 0.85)),
+                        width: Math.max(
+                          40,
+                          Math.round(selectedElement.width * 0.85)
+                        ),
+                        height: Math.max(
+                          24,
+                          Math.round(selectedElement.height * 0.85)
+                        ),
                       });
                     }
                   }}
@@ -874,7 +829,6 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                   <Minus className="h-4 w-4" />
                 </button>
 
-                {/* Font / Element Scale Up */}
                 <button
                   type="button"
                   onClick={() => {
@@ -886,9 +840,18 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                         ),
                       });
                     } else {
+                      const maxW = boardRef.current
+                        ? boardRef.current.clientWidth - 20
+                        : 800;
                       updateElement(selectedElement.id, {
-                        width: Math.min(1200, Math.round(selectedElement.width * 1.15)),
-                        height: Math.min(900, Math.round(selectedElement.height * 1.15)),
+                        width: Math.min(
+                          maxW,
+                          Math.round(selectedElement.width * 1.15)
+                        ),
+                        height: Math.min(
+                          900,
+                          Math.round(selectedElement.height * 1.15)
+                        ),
                       });
                     }
                   }}
@@ -898,7 +861,6 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                   <Plus className="h-4 w-4" />
                 </button>
 
-                {/* Curated Color Swatches */}
                 <div className="flex items-center gap-1.5 px-1">
                   {COLOR_PALETTE.map((swatch) => (
                     <button

@@ -23,25 +23,23 @@ import {
   SyncTransportMode,
 } from '../types/presentation';
 
-export const CANVAS_WIDTH = 1600;
 export const CANVAS_HEIGHT = 2800;
 
 export const DEFAULT_CANVAS_STATE: CanvasState = {
   elements: [],
   viewport: {
-    focusX: 0.5,
-    focusY: 0.16,
+    scrollRatio: 0,
     syncActive: false,
   },
   laser: {
     active: false,
-    x: 800,
-    y: 450,
+    x: 50,
+    y: 300,
   },
   updatedAt: Date.now(),
 };
 
-const LOCAL_STORAGE_KEY = 'arabic_interactive_canvas_state_v1';
+const LOCAL_STORAGE_KEY = 'arabic_interactive_canvas_state_v2';
 const AUTH_STORAGE_KEY = 'arabic_interactive_canvas_auth_v1';
 const BROADCAST_CHANNEL_NAME = 'arabic_interactive_canvas_sync';
 

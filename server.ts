@@ -38,8 +38,7 @@ interface CanvasElement {
 interface CanvasState {
   elements: CanvasElement[];
   viewport: {
-    focusX: number;
-    focusY: number;
+    scrollRatio: number;
     syncActive: boolean;
   };
   laser: {
@@ -53,14 +52,13 @@ interface CanvasState {
 let serverCanvasState: CanvasState = {
   elements: [],
   viewport: {
-    focusX: 0.5,
-    focusY: 0.18,
+    scrollRatio: 0,
     syncActive: false,
   },
   laser: {
     active: false,
-    x: 800,
-    y: 400,
+    x: 50,
+    y: 300,
   },
   updatedAt: Date.now(),
 };
@@ -80,10 +78,10 @@ function sanitizeElement(raw: unknown): CanvasElement | null {
   return {
     id: el.id.slice(0, 64),
     type: el.type,
-    x: typeof el.x === 'number' && Number.isFinite(el.x) ? Math.max(-200, Math.min(2000, el.x)) : 400,
-    y: typeof el.y === 'number' && Number.isFinite(el.y) ? Math.max(-200, Math.min(3200, el.y)) : 300,
-    width: typeof el.width === 'number' && Number.isFinite(el.width) ? Math.max(24, Math.min(1400, el.width)) : 200,
-    height: typeof el.height === 'number' && Number.isFinite(el.height) ? Math.max(12, Math.min(1400, el.height)) : 80,
+    x: typeof el.x === 'number' && Number.isFinite(el.x) ? Math.max(4, Math.min(96, el.x)) : 50,
+    y: typeof el.y === 'number' && Number.isFinite(el.y) ? Math.max(0, Math.min(2750, el.y)) : 200,
+    width: typeof el.width === 'number' && Number.isFinite(el.width) ? Math.max(24, Math.min(900, el.width)) : 200,
+    height: typeof el.height === 'number' && Number.isFinite(el.height) ? Math.max(12, Math.min(900, el.height)) : 80,
     text: typeof el.text === 'string' ? el.text.slice(0, 2000) : undefined,
     fontSize: typeof el.fontSize === 'number' && Number.isFinite(el.fontSize) ? Math.max(12, Math.min(120, el.fontSize)) : undefined,
     fontWeight: el.fontWeight === 'bold' ? 'bold' : el.fontWeight === 'normal' ? 'normal' : undefined,
@@ -106,17 +104,11 @@ function sanitizeState(input: Partial<CanvasState>): CanvasState {
         .filter((item): item is CanvasElement => item !== null)
     : serverCanvasState.elements;
 
-  const focusX =
-    typeof input.viewport?.focusX === 'number' &&
-    Number.isFinite(input.viewport.focusX)
-      ? Math.max(0, Math.min(1, input.viewport.focusX))
-      : serverCanvasState.viewport.focusX;
-
-  const focusY =
-    typeof input.viewport?.focusY === 'number' &&
-    Number.isFinite(input.viewport.focusY)
-      ? Math.max(0, Math.min(1, input.viewport.focusY))
-      : serverCanvasState.viewport.focusY;
+  const scrollRatio =
+    typeof input.viewport?.scrollRatio === 'number' &&
+    Number.isFinite(input.viewport.scrollRatio)
+      ? Math.max(0, Math.min(1, input.viewport.scrollRatio))
+      : serverCanvasState.viewport.scrollRatio;
 
   const syncActive =
     typeof input.viewport?.syncActive === 'boolean'
@@ -130,7 +122,7 @@ function sanitizeState(input: Partial<CanvasState>): CanvasState {
 
   const laserX =
     typeof input.laser?.x === 'number' && Number.isFinite(input.laser.x)
-      ? Math.max(0, Math.min(1600, input.laser.x))
+      ? Math.max(0, Math.min(100, input.laser.x))
       : serverCanvasState.laser.x;
 
   const laserY =
@@ -141,8 +133,7 @@ function sanitizeState(input: Partial<CanvasState>): CanvasState {
   return {
     elements,
     viewport: {
-      focusX,
-      focusY,
+      scrollRatio,
       syncActive,
     },
     laser: {

@@ -275,10 +275,12 @@ export const CanvasElementRenderer: React.FC<CanvasElementRendererProps> = ({
       onPointerDown={onPointerDown}
       onDoubleClick={onDoubleClick}
       style={{
-        left: `${element.x}px`,
+        left: `${element.x}%`,
         top: `${element.y}px`,
         width: `${element.width}px`,
+        maxWidth: 'calc(100% - 16px)',
         height: `${element.height}px`,
+        transform: 'translateX(-50%)',
         zIndex: element.zIndex,
         opacity: element.opacity ?? 1,
       }}

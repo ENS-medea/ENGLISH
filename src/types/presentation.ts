@@ -15,9 +15,9 @@ export type ShapeVariant =
 export interface CanvasElement {
   id: string;
   type: CanvasElementType;
-  /** Logical X coordinate on the 1600px wide board */
+  /** Horizontal center position as percentage [5..95] of device viewport width */
   x: number;
-  /** Logical Y coordinate on the 2800px tall board */
+  /** Vertical coordinate in pixels [0..2800] */
   y: number;
   width: number;
   height: number;
@@ -35,19 +35,17 @@ export interface CanvasElement {
 }
 
 export interface ViewportSyncState {
-  /** Normalized horizontal focal center [0..1] across CANVAS_WIDTH */
-  focusX: number;
-  /** Normalized vertical focal center [0..1] across CANVAS_HEIGHT */
-  focusY: number;
-  /** When true, scrolling/panning by presenter moves all connected devices */
+  /** Normalized vertical scroll ratio [0..1] */
+  scrollRatio: number;
+  /** When true, scrolling/panning vertically by presenter moves all connected devices */
   syncActive: boolean;
 }
 
 export interface LaserState {
   active: boolean;
-  /** Logical X coordinate on board */
+  /** Horizontal position as percentage [0..100] of device width */
   x: number;
-  /** Logical Y coordinate on board */
+  /** Vertical position in pixels [0..2800] */
   y: number;
 }
 
