@@ -27,8 +27,10 @@
   }
 }
 
-/* Subtle dot grid strictly used in authenticated presenter edit mode */
+/* Calibrated 1cm x 1cm drafting grid (96 DPI CSS reference = 37.795px/cm) strictly in authenticated mode */
 .presenter-grid {
-  background-image: radial-gradient(rgba(28, 25, 23, 0.09) 1px, transparent 1px);
-  background-size: 28px 28px;
+  background-image:
+    linear-gradient(to right, rgba(30, 58, 138, 0.11) 1.5px, transparent 1.5px),
+    linear-gradient(to bottom, rgba(30, 58, 138, 0.11) 1.5px, transparent 1.5px);
+  background-size: 37.795px 37.795px;
 }

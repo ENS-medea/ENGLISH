@@ -110,20 +110,20 @@ function sanitizeElement(raw: unknown): CanvasElement | null {
         : 50,
     y:
       typeof el.y === 'number' && Number.isFinite(el.y)
-        ? Math.max(0, Math.min(2550, el.y))
+        ? Math.max(0, Math.min(2140, el.y))
         : 200,
     width:
       typeof el.width === 'number' && Number.isFinite(el.width)
-        ? Math.max(24, Math.min(950, el.width))
+        ? Math.max(24, Math.min(1280, el.width))
         : 200,
     height:
       typeof el.height === 'number' && Number.isFinite(el.height)
-        ? Math.max(12, Math.min(950, el.height))
+        ? Math.max(12, Math.min(1280, el.height))
         : 80,
     text: typeof el.text === 'string' ? el.text.slice(0, 2000) : undefined,
     fontSize:
       typeof el.fontSize === 'number' && Number.isFinite(el.fontSize)
-        ? Math.max(12, Math.min(120, el.fontSize))
+        ? Math.max(12, Math.min(180, el.fontSize))
         : undefined,
     fontWeight:
       el.fontWeight === 'bold'

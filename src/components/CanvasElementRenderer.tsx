@@ -62,6 +62,7 @@ export const AVAILABLE_ICONS: {
 
 interface CanvasElementRendererProps {
   element: CanvasElement;
+  stageScale: number;
   isSelected: boolean;
   isEditingText: boolean;
   isAuthenticated: boolean;
@@ -75,6 +76,7 @@ interface CanvasElementRendererProps {
 
 export const CanvasElementRenderer: React.FC<CanvasElementRendererProps> = ({
   element,
+  stageScale,
   isSelected,
   isEditingText,
   isAuthenticated,
@@ -198,6 +200,7 @@ export const CanvasElementRenderer: React.FC<CanvasElementRendererProps> = ({
             {isEditingText ? (
               <textarea
                 autoFocus
+                dir="rtl"
                 value={element.text || ''}
                 onChange={(e) => onTextChange?.(e.target.value)}
                 onBlur={onTextBlur}
@@ -205,15 +208,16 @@ export const CanvasElementRenderer: React.FC<CanvasElementRendererProps> = ({
                 className="h-full w-full resize-none bg-transparent text-center font-medium outline-none"
                 style={{
                   color: element.color || '#1C1917',
-                  fontSize: element.fontSize || 20,
+                  fontSize: element.fontSize || 24,
                 }}
               />
             ) : (
               <p
+                dir="rtl"
                 className="w-full whitespace-pre-wrap break-words leading-relaxed"
                 style={{
                   color: element.color || '#1C1917',
-                  fontSize: element.fontSize || 20,
+                  fontSize: element.fontSize || 24,
                   fontWeight: element.fontWeight || 'bold',
                   textAlign: element.textAlign || 'center',
                 }}
@@ -254,6 +258,7 @@ export const CanvasElementRenderer: React.FC<CanvasElementRendererProps> = ({
       return (
         <textarea
           autoFocus
+          dir="rtl"
           value={element.text || ''}
           onChange={(e) => onTextChange?.(e.target.value)}
           onBlur={onTextBlur}
@@ -261,7 +266,7 @@ export const CanvasElementRenderer: React.FC<CanvasElementRendererProps> = ({
           className="h-full w-full resize-none rounded-lg bg-white/90 p-2 outline-2 outline-[#1E3A8A]"
           style={{
             color: element.color || '#1C1917',
-            fontSize: element.fontSize || 28,
+            fontSize: element.fontSize || 42,
             fontWeight: element.fontWeight || 'bold',
             textAlign: element.textAlign || 'center',
           }}
@@ -271,6 +276,7 @@ export const CanvasElementRenderer: React.FC<CanvasElementRendererProps> = ({
 
     return (
       <div
+        dir="rtl"
         className="flex h-full w-full items-center p-1"
         style={{
           justifyContent:
@@ -285,7 +291,7 @@ export const CanvasElementRenderer: React.FC<CanvasElementRendererProps> = ({
           className="w-full whitespace-pre-wrap break-words leading-snug"
           style={{
             color: element.color || '#1C1917',
-            fontSize: element.fontSize || 28,
+            fontSize: element.fontSize || 42,
             fontWeight: element.fontWeight || 'bold',
             textAlign: element.textAlign || 'center',
           }}
@@ -351,6 +357,9 @@ export const CanvasElementRenderer: React.FC<CanvasElementRendererProps> = ({
     );
   };
 
+  const inverseHandleScale = Math.min(2.8, 1 / Math.max(0.24, stageScale));
+  const outlineWidth = Math.max(2, Math.round(2.5 / Math.max(0.25, stageScale)));
+
   return (
     <motion.div
       initial={{ opacity: 0, scale: 0.94 }}
@@ -379,13 +388,15 @@ export const CanvasElementRenderer: React.FC<CanvasElementRendererProps> = ({
       style={{
         maxWidth: 'calc(100% - 16px)',
         zIndex: element.zIndex,
+        outline:
+          isSelected && isAuthenticated
+            ? `${outlineWidth}px solid #1E3A8A`
+            : undefined,
+        outlineOffset:
+          isSelected && isAuthenticated ? `${outlineWidth}px` : undefined,
       }}
       className={`absolute select-none ${
         isAuthenticated ? 'cursor-move touch-none' : 'pointer-events-none'
-      } ${
-        isSelected && isAuthenticated
-          ? 'ring-2 ring-[#1E3A8A] ring-offset-2 ring-offset-[#FBF9F5]'
-          : ''
       }`}
     >
       {element.type === 'text' && renderText()}
@@ -400,6 +411,7 @@ export const CanvasElementRenderer: React.FC<CanvasElementRendererProps> = ({
             onResizePointerDown?.(e);
           }}
           title="تغيير الحجم"
+          style={{ transform: `scale(${inverseHandleScale})` }}
           className="absolute -bottom-3 -left-3 flex h-7 w-7 cursor-nwse-resize items-center justify-center rounded-full border-2 border-white bg-[#1E3A8A] shadow-md"
         />
       )}

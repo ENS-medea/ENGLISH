@@ -25,7 +25,10 @@ import {
   SyncTransportMode,
 } from '../types/presentation';
 
-export const CANVAS_HEIGHT = 2600;
+export const DESIGN_WIDTH = 1280;
+export const SCREEN_HEIGHT = 720;
+export const CANVAS_HEIGHT = 2160;
+export const PX_PER_CM = 96 / 2.54;
 
 export const DEFAULT_PAGE: CanvasPage = {
   id: 'page_1',
