@@ -42,11 +42,21 @@ interface CanvasElement {
   zIndex: number;
 }
 
+interface ProjectSlide {
+  id: string;
+  imageUrl: string;
+  selected: boolean;
+  fit: 'cover' | 'contain';
+  elements: CanvasElement[];
+}
+
 interface CanvasPage {
   id: string;
   title: string;
   transition: string;
   elements: CanvasElement[];
+  slides: ProjectSlide[];
+  currentSlideIndex: number;
 }
 
 interface CanvasState {
@@ -68,9 +78,11 @@ let serverCanvasState: CanvasState = {
   pages: [
     {
       id: 'page_1',
-      title: 'صفحة 1',
+      title: 'مشروع 1',
       transition: 'fade',
       elements: [],
+      slides: [],
+      currentSlideIndex: 0,
     },
   ],
   currentPageIndex: 0,
@@ -186,6 +198,26 @@ function sanitizeElement(raw: unknown): CanvasElement | null {
   };
 }
 
+function sanitizeSlide(raw: unknown, idx: number): ProjectSlide | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const s = raw as Partial<ProjectSlide>;
+  if (typeof s.imageUrl !== 'string' || !s.imageUrl.trim()) return null;
+  const elements = Array.isArray(s.elements)
+    ? s.elements
+        .slice(0, 150)
+        .map(sanitizeElement)
+        .filter((item): item is CanvasElement => item !== null)
+    : [];
+
+  return {
+    id: typeof s.id === 'string' && s.id ? s.id.slice(0, 64) : `slide_${idx}`,
+    imageUrl: s.imageUrl.slice(0, 300000),
+    selected: s.selected !== false,
+    fit: s.fit === 'contain' ? 'contain' : 'cover',
+    elements,
+  };
+}
+
 function sanitizePage(raw: unknown, idx: number): CanvasPage | null {
   if (!raw || typeof raw !== 'object') return null;
   const p = raw as Partial<CanvasPage>;
@@ -209,15 +241,29 @@ function sanitizePage(raw: unknown, idx: number): CanvasPage | null {
         .map(sanitizeElement)
         .filter((item): item is CanvasElement => item !== null)
     : [];
+  const slides = Array.isArray(p.slides)
+    ? p.slides
+        .slice(0, 50)
+        .map((s, sIdx) => sanitizeSlide(s, sIdx))
+        .filter((item): item is ProjectSlide => item !== null)
+    : [];
+  const currentSlideIndex =
+    slides.length > 0 &&
+    typeof p.currentSlideIndex === 'number' &&
+    Number.isFinite(p.currentSlideIndex)
+      ? Math.max(0, Math.min(slides.length - 1, Math.round(p.currentSlideIndex)))
+      : 0;
 
   return {
     id: p.id.slice(0, 64),
     title:
       typeof p.title === 'string' && p.title.trim()
         ? p.title.slice(0, 48)
-        : `صفحة ${idx + 1}`,
+        : `مشروع ${idx + 1}`,
     transition,
     elements,
+    slides,
+    currentSlideIndex,
   };
 }
 
@@ -232,7 +278,16 @@ function sanitizeState(input: Partial<CanvasState>): CanvasState {
   const pages =
     rawPages.length > 0
       ? rawPages
-      : [{ id: 'page_1', title: 'صفحة 1', transition: 'fade', elements: [] }];
+      : [
+          {
+            id: 'page_1',
+            title: 'مشروع 1',
+            transition: 'fade',
+            elements: [],
+            slides: [],
+            currentSlideIndex: 0,
+          },
+        ];
 
   const currentPageIndex =
     typeof input.currentPageIndex === 'number' &&

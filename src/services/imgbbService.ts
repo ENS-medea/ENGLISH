@@ -178,10 +178,10 @@ export async function uploadImageToImgBB(file: File): Promise<ImgBBUploadResult>
   }
 
   // Graceful fallback when IMGBB_API_KEY has not been entered yet:
-  // compress under ~180KB so it syncs reliably via Firebase / WebSocket right away.
-  const compactDataUrl = await compressImageToDataUrl(file, 960, 0.72);
-  if (compactDataUrl.length > 260_000) {
-    const smallerUrl = await compressImageToDataUrl(file, 720, 0.58);
+  // compress under ~105KB per image so multiple slide images sync reliably via Firebase / WebSocket.
+  const compactDataUrl = await compressImageToDataUrl(file, 840, 0.62);
+  if (compactDataUrl.length > 120_000) {
+    const smallerUrl = await compressImageToDataUrl(file, 680, 0.48);
     return {
       url: smallerUrl,
       source: 'firebase-compressed',

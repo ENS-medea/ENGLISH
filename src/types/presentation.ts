@@ -32,9 +32,9 @@ export type PageTransitionType =
 export interface CanvasElement {
   id: string;
   type: CanvasElementType;
-  /** Horizontal center position as percentage [5..95] of device viewport width */
+  /** Horizontal center position as percentage [5..95] of 1280px computer width */
   x: number;
-  /** Vertical coordinate in pixels [0..2600] */
+  /** Vertical coordinate in logical pixels [0..2160] */
   y: number;
   width: number;
   height: number;
@@ -59,11 +59,26 @@ export interface CanvasElement {
   zIndex: number;
 }
 
+export interface ProjectSlide {
+  id: string;
+  imageUrl: string;
+  /** Whether this slide image is selected in the active presentation sequence */
+  selected: boolean;
+  /** How the image fills the 1280x720 computer screen (defaults to 'cover') */
+  fit: 'cover' | 'contain';
+  elements: CanvasElement[];
+}
+
 export interface CanvasPage {
   id: string;
   title: string;
   transition: PageTransitionType;
+  /** Blank workspace elements when no slide images are loaded */
   elements: CanvasElement[];
+  /** Uploaded full-screen slide images for this project */
+  slides: ProjectSlide[];
+  /** Index into slides[] currently displayed on all screens */
+  currentSlideIndex: number;
 }
 
 export interface ViewportSyncState {
@@ -75,9 +90,9 @@ export interface ViewportSyncState {
 
 export interface LaserState {
   active: boolean;
-  /** Horizontal position as percentage [0..100] of device width */
+  /** Horizontal position as percentage [0..100] of 1280px width */
   x: number;
-  /** Vertical position in pixels [0..2600] */
+  /** Vertical position in logical pixels [0..2160] */
   y: number;
 }
 

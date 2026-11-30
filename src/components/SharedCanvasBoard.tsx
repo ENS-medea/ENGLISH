@@ -1,17 +1,20 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  Check,
   ChevronLeft,
   ChevronRight,
   Copy,
   Crosshair,
   Edit3,
-  FilePlus2,
+  FolderPlus,
   Hand,
   ImagePlus,
   Layers,
   Lock,
   LogOut,
+  Maximize2,
+  Minimize2,
   Minus,
   Monitor,
   Plus,
@@ -36,6 +39,7 @@ import {
   CanvasState,
   ImageShapeMask,
   PageTransitionType,
+  ProjectSlide,
   ShapeVariant,
   SyncTransportMode,
 } from '../types/presentation';
@@ -210,13 +214,35 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
     Math.min(pages.length - 1, state.currentPageIndex)
   );
   const activePage: CanvasPage = pages[safePageIndex];
-  const elements = activePage.elements;
+  const slides = activePage.slides || [];
+  const safeSlideIndex =
+    slides.length > 0
+      ? Math.max(0, Math.min(slides.length - 1, activePage.currentSlideIndex ?? 0))
+      : 0;
+  const activeSlide: ProjectSlide | null =
+    slides.length > 0 ? slides[safeSlideIndex] : null;
+  const elements = activeSlide ? activeSlide.elements : activePage.elements;
+
+  const logicalStageHeight = activeSlide ? SCREEN_HEIGHT : CANVAS_HEIGHT;
 
   const latestElementsRef = useRef<CanvasElement[]>(elements);
   latestElementsRef.current = elements;
 
   const selectedElement =
     elements.find((el) => el.id === selectedId) ?? null;
+
+  // Indices of slides included in the active presentation sequence
+  const selectedSlideIndices = slides
+    .map((s, idx) => (s.selected ? idx : -1))
+    .filter((idx) => idx !== -1);
+
+  const currentSeqPos = selectedSlideIndices.indexOf(safeSlideIndex);
+  const hasPrevSelectedSlide = slides.some(
+    (s, idx) => s.selected && idx < safeSlideIndex
+  );
+  const hasNextSelectedSlide = slides.some(
+    (s, idx) => s.selected && idx > safeSlideIndex
+  );
 
   useEffect(() => {
     const el = viewportRef.current;
@@ -254,17 +280,21 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
 
   const stageScale = targetFrameWidth / DESIGN_WIDTH;
   const scaledWidth = Math.round(DESIGN_WIDTH * stageScale);
-  const scaledHeight = Math.round(CANVAS_HEIGHT * stageScale);
+  const scaledHeight = Math.round(logicalStageHeight * stageScale);
   const scaledFirstScreenHeight = Math.round(SCREEN_HEIGHT * stageScale);
 
-  const scrollBottomSpacer = Math.max(
-    isAuthenticated ? 140 : 0,
-    Math.round(
-      viewportSize.height -
-        scaledFirstScreenHeight -
-        (isAuthenticated ? 36 : 0)
-    )
-  );
+  const scrollBottomSpacer = activeSlide
+    ? isAuthenticated
+      ? 110
+      : 0
+    : Math.max(
+        isAuthenticated ? 140 : 0,
+        Math.round(
+          viewportSize.height -
+            scaledFirstScreenHeight -
+            (isAuthenticated ? 36 : 0)
+        )
+      );
 
   // Smooth 60fps rAF scroll interpolation on connected viewer devices
   useEffect(() => {
@@ -358,26 +388,41 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
     pagePatch: Partial<CanvasPage>,
     immediate = true
   ) => {
-    if (pagePatch.elements) {
-      latestElementsRef.current = pagePatch.elements;
-    }
     const nextPages = pages.map((p, idx) =>
       idx === safePageIndex ? { ...p, ...pagePatch } : p
     );
     onPatchState({ pages: nextPages }, immediate);
   };
 
-  const addNewPage = () => {
+  const patchActiveElements = (
+    nextElements: CanvasElement[],
+    immediate = true
+  ) => {
+    latestElementsRef.current = nextElements;
+    if (activeSlide) {
+      const nextSlides = slides.map((s, idx) =>
+        idx === safeSlideIndex ? { ...s, elements: nextElements } : s
+      );
+      patchActivePage({ slides: nextSlides }, immediate);
+    } else {
+      patchActivePage({ elements: nextElements }, immediate);
+    }
+  };
+
+  // Project Management (مشروع 1، مشروع 2...)
+  const addNewProject = () => {
     const nextIndex = pages.length;
-    const newPage: CanvasPage = {
-      id: `page_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-      title: `صفحة ${nextIndex + 1}`,
-      transition: activePage.transition || 'slide-up',
+    const newProject: CanvasPage = {
+      id: `project_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      title: `مشروع ${nextIndex + 1}`,
+      transition: activePage.transition || 'slide-left',
       elements: [],
+      slides: [],
+      currentSlideIndex: 0,
     };
     onPatchState(
       {
-        pages: [...pages, newPage],
+        pages: [...pages, newProject],
         currentPageIndex: nextIndex,
         viewport: { ...state.viewport, scrollRatio: 0 },
       },
@@ -391,7 +436,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
     }
   };
 
-  const switchToPage = (index: number) => {
+  const switchToProject = (index: number) => {
     const clamped = Math.max(0, Math.min(pages.length - 1, index));
     onPatchState(
       {
@@ -408,7 +453,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
     }
   };
 
-  const deleteActivePage = () => {
+  const deleteActiveProject = () => {
     if (pages.length <= 1) return;
     const nextPages = pages.filter((_, idx) => idx !== safePageIndex);
     const nextIndex = Math.max(0, Math.min(nextPages.length - 1, safePageIndex));
@@ -424,22 +469,159 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
     setActivePopover(null);
   };
 
+  // Project Slide Management & Presentation Advance Signal
+  const handleAddSlides = (urls: string[]) => {
+    if (urls.length === 0) return;
+    const newSlides: ProjectSlide[] = urls.map((url, idx) => ({
+      id: `slide_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 5)}`,
+      imageUrl: url,
+      selected: true,
+      fit: 'cover',
+      elements: [],
+    }));
+    const firstAddedIndex = slides.length;
+    patchActivePage(
+      {
+        slides: [...slides, ...newSlides],
+        currentSlideIndex: firstAddedIndex,
+      },
+      true
+    );
+    setSelectedId(null);
+    setEditingTextId(null);
+  };
+
+  const goToSlide = (index: number) => {
+    if (slides.length === 0) return;
+    const clamped = Math.max(0, Math.min(slides.length - 1, index));
+    patchActivePage({ currentSlideIndex: clamped }, true);
+    setSelectedId(null);
+    setEditingTextId(null);
+    setActivePopover(null);
+  };
+
+  const advanceToNextSelectedSlide = () => {
+    if (slides.length === 0) return;
+    const nextIdx = slides.findIndex(
+      (s, idx) => s.selected && idx > safeSlideIndex
+    );
+    if (nextIdx !== -1) {
+      goToSlide(nextIdx);
+    }
+  };
+
+  const goToPrevSelectedSlide = () => {
+    if (slides.length === 0) return;
+    for (let i = safeSlideIndex - 1; i >= 0; i--) {
+      if (slides[i].selected) {
+        goToSlide(i);
+        return;
+      }
+    }
+  };
+
+  const toggleSlideSelected = (index: number) => {
+    const nextSlides = slides.map((s, idx) =>
+      idx === index ? { ...s, selected: !s.selected } : s
+    );
+    patchActivePage({ slides: nextSlides }, true);
+  };
+
+  const selectAllSlides = () => {
+    const nextSlides = slides.map((s) => ({ ...s, selected: true }));
+    patchActivePage({ slides: nextSlides }, true);
+  };
+
+  const toggleActiveSlideFit = () => {
+    if (!activeSlide) return;
+    const nextFit: 'cover' | 'contain' =
+      activeSlide.fit === 'contain' ? 'cover' : 'contain';
+    const nextSlides = slides.map((s, idx) =>
+      idx === safeSlideIndex ? { ...s, fit: nextFit } : s
+    );
+    patchActivePage({ slides: nextSlides }, true);
+  };
+
+  const deleteSlideAt = (index: number) => {
+    const nextSlides = slides.filter((_, idx) => idx !== index);
+    const nextIndex =
+      nextSlides.length === 0
+        ? 0
+        : Math.max(0, Math.min(nextSlides.length - 1, safeSlideIndex));
+    patchActivePage(
+      { slides: nextSlides, currentSlideIndex: nextIndex },
+      true
+    );
+    setSelectedId(null);
+  };
+
+  const moveSlideOrder = (index: number, delta: -1 | 1) => {
+    const target = index + delta;
+    if (target < 0 || target >= slides.length) return;
+    const nextSlides = [...slides];
+    const [moved] = nextSlides.splice(index, 1);
+    nextSlides.splice(target, 0, moved);
+    const nextIndex =
+      safeSlideIndex === index
+        ? target
+        : safeSlideIndex === target
+          ? index
+          : safeSlideIndex;
+    patchActivePage(
+      { slides: nextSlides, currentSlideIndex: nextIndex },
+      true
+    );
+  };
+
+  // Keyboard arrow / Space signal in presenter mode (when not editing text or modal)
+  useEffect(() => {
+    if (!isAuthenticated || editingTextId || showImageModal) return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT')
+      ) {
+        return;
+      }
+      if (slides.length === 0) return;
+
+      if (e.key === 'ArrowLeft' || e.key === ' ') {
+        e.preventDefault();
+        advanceToNextSelectedSlide();
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        goToPrevSelectedSlide();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  });
+
   const getNextZIndex = () =>
     latestElementsRef.current.reduce((max, el) => Math.max(max, el.zIndex), 0) +
     1;
 
   const getSpawnPosition = (h: number) => {
     const container = viewportRef.current;
-    const logicalTop = container
-      ? container.scrollTop / Math.max(0.1, stageScale)
-      : 0;
+    const logicalTop =
+      !activeSlide && container
+        ? container.scrollTop / Math.max(0.1, stageScale)
+        : 0;
     const cy = logicalTop + SCREEN_HEIGHT / 2;
     const jitterX = (latestElementsRef.current.length % 3) * 5 - 5;
     const jitterY = (latestElementsRef.current.length % 4) * 24 - 36;
     return {
       x: Math.max(15, Math.min(85, 50 + jitterX)),
       y: Math.round(
-        Math.max(40, Math.min(CANVAS_HEIGHT - h - 40, cy - h / 2 + jitterY))
+        Math.max(
+          40,
+          Math.min(logicalStageHeight - h - 40, cy - h / 2 + jitterY)
+        )
       ),
     };
   };
@@ -463,7 +645,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
       color: '#1C1917',
       zIndex: getNextZIndex(),
     };
-    patchActivePage({ elements: [...latestElementsRef.current, nextEl] }, true);
+    patchActiveElements([...latestElementsRef.current, nextEl], true);
     setSelectedId(id);
     setEditingTextId(id);
     setActivePopover(null);
@@ -485,7 +667,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
       color: '#1E3A8A',
       zIndex: getNextZIndex(),
     };
-    patchActivePage({ elements: [...latestElementsRef.current, nextEl] }, true);
+    patchActiveElements([...latestElementsRef.current, nextEl], true);
     setSelectedId(id);
     setEditingTextId(null);
     setActivePopover(null);
@@ -516,13 +698,13 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
       textAlign: isCallout ? 'center' : undefined,
       zIndex: getNextZIndex(),
     };
-    patchActivePage({ elements: [...latestElementsRef.current, nextEl] }, true);
+    patchActiveElements([...latestElementsRef.current, nextEl], true);
     setSelectedId(id);
     setEditingTextId(isCallout ? id : null);
     setActivePopover(null);
   };
 
-  const handleAddUploadedImage = (payload: {
+  const handleAddOverlayImage = (payload: {
     url: string;
     shape: ImageShapeMask;
   }) => {
@@ -548,7 +730,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
       color: '#1C1917',
       zIndex: getNextZIndex(),
     };
-    patchActivePage({ elements: [...latestElementsRef.current, nextEl] }, true);
+    patchActiveElements([...latestElementsRef.current, nextEl], true);
     setSelectedId(id);
     setActivePopover(null);
   };
@@ -561,7 +743,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
     const next = latestElementsRef.current.map((el) =>
       el.id === id ? { ...el, ...patch } : el
     );
-    patchActivePage({ elements: next }, immediate);
+    patchActiveElements(next, immediate);
   };
 
   const scaleElementUniformly = (
@@ -602,7 +784,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
     const next = latestElementsRef.current.filter(
       (el) => el.id !== selectedElement.id
     );
-    patchActivePage({ elements: next }, true);
+    patchActiveElements(next, true);
     setSelectedId(null);
     setEditingTextId(null);
     setActivePopover(null);
@@ -615,10 +797,13 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
       ...selectedElement,
       id,
       x: Math.min(92, selectedElement.x + 4),
-      y: Math.min(CANVAS_HEIGHT - selectedElement.height, selectedElement.y + 40),
+      y: Math.min(
+        logicalStageHeight - selectedElement.height,
+        selectedElement.y + 40
+      ),
       zIndex: getNextZIndex(),
     };
-    patchActivePage({ elements: [...latestElementsRef.current, clone] }, true);
+    patchActiveElements([...latestElementsRef.current, clone], true);
     setSelectedId(id);
   };
 
@@ -675,8 +860,9 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
       const ly = Math.max(
         0,
         Math.min(
-          CANVAS_HEIGHT,
-          ((e.clientY - rect.top) / Math.max(1, rect.height)) * CANVAS_HEIGHT
+          logicalStageHeight,
+          ((e.clientY - rect.top) / Math.max(1, rect.height)) *
+            logicalStageHeight
         )
       );
       dragInfoRef.current = {
@@ -739,8 +925,9 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
       const ly = Math.max(
         0,
         Math.min(
-          CANVAS_HEIGHT,
-          ((clientY - rect.top) / Math.max(1, rect.height)) * CANVAS_HEIGHT
+          logicalStageHeight,
+          ((clientY - rect.top) / Math.max(1, rect.height)) *
+            logicalStageHeight
         )
       );
       scheduleSmoothUpdate(() => {
@@ -781,7 +968,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
       const dy = (clientY - drag.startClientY) / Math.max(0.1, stageScale);
       const nextX = Number(Math.max(4, Math.min(96, drag.origX + dxPct)).toFixed(2));
       const nextY = Math.round(
-        Math.max(0, Math.min(CANVAS_HEIGHT - drag.origH, drag.origY + dy))
+        Math.max(0, Math.min(logicalStageHeight - drag.origH, drag.origY + dy))
       );
       scheduleSmoothUpdate(() => {
         updateElement(drag.elementId!, { x: nextX, y: nextY }, false);
@@ -814,13 +1001,16 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
         const nextW = Math.round(
           Math.max(40, Math.min(DESIGN_WIDTH - 20, rawW))
         );
-        const nextH = Math.round(Math.max(24, Math.min(1200, rawH)));
+        const nextH = Math.round(Math.max(24, Math.min(700, rawH)));
         const nextY =
           sy === -1
             ? Math.round(
                 Math.max(
                   0,
-                  Math.min(drag.origY + drag.origH - 24, drag.origY + (drag.origH - nextH))
+                  Math.min(
+                    drag.origY + drag.origH - 24,
+                    drag.origY + (drag.origH - nextH)
+                  )
                 )
               )
             : drag.origY;
@@ -834,7 +1024,6 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
         return;
       }
 
-      // Proportional smooth scaling for text, icons, and images on corner drag
       const scaleW = rawW / Math.max(1, drag.origW);
       const scaleH = rawH / Math.max(1, drag.origH);
       const factor = Math.max(0.3, Math.min(4, (scaleW + scaleH) / 2));
@@ -844,7 +1033,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
       );
       const appliedFactor = nextW / Math.max(1, drag.origW);
       const nextH = Math.round(
-        Math.max(28, Math.min(1200, drag.origH * appliedFactor))
+        Math.max(28, Math.min(700, drag.origH * appliedFactor))
       );
       const nextY =
         sy === -1
@@ -907,7 +1096,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
         true
       );
     } else if (mode === 'move-el' || mode === 'resize-el') {
-      patchActivePage({ elements: latestElementsRef.current }, true);
+      patchActiveElements(latestElementsRef.current, true);
     } else if (mode === 'laser') {
       onPatchState({ laser: state.laser }, true);
     }
@@ -925,6 +1114,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
         : 'مزامنة محلية';
 
   const pageAnim = getPageVariants(activePage.transition || 'fade');
+  const transitionKey = `${activePage.id}:${activeSlide ? activeSlide.id : 'blank'}`;
 
   const renderScaledStage = () => (
     <div
@@ -937,7 +1127,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
     >
       <AnimatePresence mode="wait">
         <motion.div
-          key={activePage.id}
+          key={transitionKey}
           ref={boardRef}
           initial={pageAnim.initial}
           animate={pageAnim.animate}
@@ -949,7 +1139,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
           onPointerCancel={handleBoardPointerUp}
           style={{
             width: `${DESIGN_WIDTH}px`,
-            height: `${CANVAS_HEIGHT}px`,
+            height: `${logicalStageHeight}px`,
             transform: `scale(${stageScale})`,
             transformOrigin: 'top left',
           }}
@@ -959,25 +1149,40 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
               : 'touch-pan-y'
           }`}
         >
+          {/* Full-screen Slide Workspace Image filling the 1280x720 Computer Screen */}
+          {activeSlide && (
+            <img
+              src={activeSlide.imageUrl}
+              alt="شريحة العرض"
+              referrerPolicy="no-referrer"
+              draggable={false}
+              className={`pointer-events-none absolute inset-0 h-full w-full select-none ${
+                activeSlide.fit === 'contain'
+                  ? 'bg-stone-950 object-contain'
+                  : 'object-cover'
+              }`}
+            />
+          )}
+
           {/* Clean Rectangular Computer Screen Boundary (1280 x 720) in Presenter Mode */}
           {isAuthenticated && (
             <div
-              className="pointer-events-none absolute inset-0 z-0"
+              className="pointer-events-none absolute inset-0 z-10"
               aria-hidden="true"
             >
-              {/* Shaded area below the primary 16:9 computer screen rectangle */}
-              <div
-                style={{ top: `${SCREEN_HEIGHT}px` }}
-                className="absolute right-0 bottom-0 left-0 bg-[#EFECE4]/70"
-              />
+              {!activeSlide && (
+                <div
+                  style={{ top: `${SCREEN_HEIGHT}px` }}
+                  className="absolute right-0 bottom-0 left-0 bg-[#EFECE4]/70"
+                />
+              )}
 
-              {/* Crisp Closed Rectangular Computer Screen Frame (0..1280 x 0..720) */}
               <div
                 style={{
                   width: `${DESIGN_WIDTH}px`,
                   height: `${SCREEN_HEIGHT}px`,
                 }}
-                className="absolute top-0 left-0 border-[6px] border-[#1E3A8A] bg-[#FBF9F5]"
+                className="absolute top-0 left-0 border-[6px] border-[#1E3A8A]"
               />
             </div>
           )}
@@ -1033,7 +1238,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
               }
               onTextBlur={() => {
                 setEditingTextId(null);
-                patchActivePage({ elements: latestElementsRef.current }, true);
+                patchActiveElements(latestElementsRef.current, true);
               }}
               onResizePointerDown={(e, handle) => {
                 if (!isAuthenticated) return;
@@ -1082,7 +1287,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
     </div>
   );
 
-  // UNAUTHENTICATED VIEW: Clean empty canvas filling 100% width with ONLY Lock button
+  // UNAUTHENTICATED VIEW: Clean empty canvas / full-screen slide with ONLY Lock button
   if (!isAuthenticated) {
     return (
       <div className="relative h-screen w-screen overflow-hidden bg-[#FBF9F5] text-[#1C1917]">
@@ -1133,7 +1338,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                 className="flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#1E3A8A] px-2.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#172E6E]"
               >
                 <ImagePlus className="h-4 w-4" />
-                <span>رفع صورة</span>
+                <span>رفع صور</span>
               </button>
 
               <button
@@ -1188,22 +1393,24 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                 <span>بطاقة</span>
               </button>
 
-              <button
-                type="button"
-                onClick={toggleSyncPageMovement}
-                className={`flex min-h-[38px] items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
-                  state.viewport.syncActive
-                    ? 'border-[#1E3A8A] bg-[#1E3A8A] text-white'
-                    : 'border-stone-200 bg-white text-[#1C1917] hover:bg-stone-100'
-                }`}
-              >
-                <Hand className="h-4 w-4" />
-                <span>
-                  {state.viewport.syncActive
-                    ? 'تحريك الصفحة للجميع (مُفعّل)'
-                    : 'تحريك الصفحة للجميع'}
-                </span>
-              </button>
+              {!activeSlide && (
+                <button
+                  type="button"
+                  onClick={toggleSyncPageMovement}
+                  className={`flex min-h-[38px] items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                    state.viewport.syncActive
+                      ? 'border-[#1E3A8A] bg-[#1E3A8A] text-white'
+                      : 'border-stone-200 bg-white text-[#1C1917] hover:bg-stone-100'
+                  }`}
+                >
+                  <Hand className="h-4 w-4" />
+                  <span>
+                    {state.viewport.syncActive
+                      ? 'تحريك الصفحة للجميع (مُفعّل)'
+                      : 'تحريك الصفحة للجميع'}
+                  </span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -1232,7 +1439,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                       setConfirmClear(true);
                       window.setTimeout(() => setConfirmClear(false), 3000);
                     } else {
-                      patchActivePage({ elements: [] }, true);
+                      patchActiveElements([], true);
                       setSelectedId(null);
                       setConfirmClear(false);
                     }
@@ -1260,33 +1467,33 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
             </div>
           </div>
 
-          {/* Pages & Page Transitions Bar */}
+          {/* Projects Switcher & Slide Transition Bar (مشروع 1، مشروع 2...) */}
           <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-stone-200 bg-white px-2.5 py-1.5 shadow-xs">
             <div className="flex max-w-full flex-wrap items-center gap-1">
               <button
                 type="button"
                 disabled={safePageIndex <= 0}
-                onClick={() => switchToPage(safePageIndex - 1)}
-                aria-label="الصفحة السابقة"
+                onClick={() => switchToProject(safePageIndex - 1)}
+                aria-label="المشروع السابق"
                 className="flex h-8 w-8 items-center justify-center rounded-lg border border-stone-200 bg-[#FBF9F5] text-stone-700 hover:bg-stone-100 disabled:opacity-40"
               >
                 <ChevronRight className="h-4 w-4" />
               </button>
 
-              {pages.map((page, idx) => {
+              {pages.map((project, idx) => {
                 const isCurrent = idx === safePageIndex;
                 return (
                   <button
-                    key={page.id}
+                    key={project.id}
                     type="button"
-                    onClick={() => switchToPage(idx)}
+                    onClick={() => switchToProject(idx)}
                     className={`min-h-[32px] rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
                       isCurrent
                         ? 'bg-[#1E3A8A] text-white'
                         : 'border border-stone-200 bg-[#FBF9F5] text-stone-700 hover:bg-stone-100'
                     }`}
                   >
-                    {page.title}
+                    {project.title}
                   </button>
                 );
               })}
@@ -1294,8 +1501,8 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
               <button
                 type="button"
                 disabled={safePageIndex >= pages.length - 1}
-                onClick={() => switchToPage(safePageIndex + 1)}
-                aria-label="الصفحة التالية"
+                onClick={() => switchToProject(safePageIndex + 1)}
+                aria-label="المشروع التالي"
                 className="flex h-8 w-8 items-center justify-center rounded-lg border border-stone-200 bg-[#FBF9F5] text-stone-700 hover:bg-stone-100 disabled:opacity-40"
               >
                 <ChevronLeft className="h-4 w-4" />
@@ -1303,11 +1510,11 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
 
               <button
                 type="button"
-                onClick={addNewPage}
+                onClick={addNewProject}
                 className="flex min-h-[32px] items-center gap-1 rounded-lg border border-dashed border-[#1E3A8A]/50 bg-[#1E3A8A]/[0.05] px-2.5 py-1 text-xs font-semibold text-[#1E3A8A] hover:bg-[#1E3A8A]/10"
               >
-                <FilePlus2 className="h-3.5 w-3.5" />
-                <span>صفحة جديدة</span>
+                <FolderPlus className="h-3.5 w-3.5" />
+                <span>مشروع جديد</span>
               </button>
             </div>
 
@@ -1316,7 +1523,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                 htmlFor="page-transition-select"
                 className="text-[11px] font-semibold text-stone-500"
               >
-                ظهور الصفحة:
+                حركة الانتقال:
               </label>
               <select
                 id="page-transition-select"
@@ -1338,8 +1545,8 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
               {pages.length > 1 && (
                 <button
                   type="button"
-                  onClick={deleteActivePage}
-                  title="حذف الصفحة الحالية"
+                  onClick={deleteActiveProject}
+                  title="حذف المشروع الحالي"
                   className="flex h-8 w-8 items-center justify-center rounded-lg bg-red-50 text-red-700 hover:bg-red-100"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
@@ -1350,34 +1557,227 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
         </div>
       </div>
 
-      {/* Scrollable Workspace with Clean Rectangular Computer Frame */}
+      {/* Scrollable Workspace with Clean Rectangular Computer Frame & Slide Sequence Dock */}
       <div
         ref={viewportRef}
         onScroll={handleContainerScroll}
-        className={`flex-1 overflow-x-hidden overflow-y-auto px-2 py-3 sm:px-6 sm:py-5 ${
-          state.viewport.syncActive ? 'cursor-ns-resize' : ''
+        className={`flex-1 overflow-x-hidden overflow-y-auto px-2 py-3 sm:px-6 sm:py-4 ${
+          state.viewport.syncActive && !activeSlide ? 'cursor-ns-resize' : ''
         }`}
       >
         <div
           style={{ paddingBottom: `${scrollBottomSpacer}px` }}
-          className="flex flex-col items-center"
+          className="flex flex-col items-center gap-3"
         >
           {/* Minimal Label Above Computer Screen Rectangle */}
           <div
             style={{ width: `${scaledWidth}px` }}
-            className="mb-1.5 flex items-center justify-between px-1 text-[11px] font-semibold text-[#1E3A8A]"
+            className="flex items-center justify-between px-1 text-[11px] font-semibold text-[#1E3A8A]"
           >
             <div className="flex items-center gap-1.5">
               <Monitor className="h-3.5 w-3.5" />
-              <span>حدود شاشة الحاسوب</span>
+              <span>حدود شاشة الحاسوب — {activePage.title}</span>
             </div>
-            <span className="text-[10px] text-stone-500">
-              صمّم داخل المستطيل الأزرق ليطابق الحاسوب تماماً
-            </span>
+            {activeSlide ? (
+              <button
+                type="button"
+                onClick={toggleActiveSlideFit}
+                className="flex items-center gap-1 rounded-md border border-[#1E3A8A]/25 bg-white px-2 py-0.5 text-[10px] font-semibold text-[#1E3A8A] hover:bg-[#1E3A8A]/5"
+              >
+                {activeSlide.fit === 'contain' ? (
+                  <>
+                    <Maximize2 className="h-3 w-3" />
+                    <span>تحويل إلى ملء الشاشة</span>
+                  </>
+                ) : (
+                  <>
+                    <Minimize2 className="h-3 w-3" />
+                    <span>احتواء الصورة كاملة</span>
+                  </>
+                )}
+              </button>
+            ) : (
+              <span className="text-[10px] text-stone-500">
+                ارفع صوراً لتعمل كشرائح تملأ شاشة الحاسوب
+              </span>
+            )}
           </div>
 
           <div className="overflow-hidden rounded-md shadow-md">
             {renderScaledStage()}
+          </div>
+
+          {/* Slide Sequence Controls & Selectable Images Strip */}
+          <div
+            style={{ width: `${scaledWidth}px` }}
+            className="rounded-xl border border-stone-200 bg-white p-2.5 shadow-sm"
+          >
+            {slides.length === 0 ? (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-stone-600">
+                  لا توجد صور شرائح في <strong>{activePage.title}</strong> بعد.
+                  ارفع مجموعة صور لتصبح مساحة العمل وتنتقل بينها بإشارتك.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setShowImageModal(true)}
+                  className="flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#1E3A8A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#172E6E]"
+                >
+                  <ImagePlus className="h-4 w-4" />
+                  <span>رفع صور المشروع</span>
+                </button>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-2.5">
+                {/* Presentation Advance Signal Controls */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={!hasPrevSelectedSlide}
+                      onClick={goToPrevSelectedSlide}
+                      className="flex min-h-[40px] items-center gap-1 rounded-xl border border-stone-300 bg-[#FBF9F5] px-3 py-1.5 text-xs font-semibold text-[#1C1917] transition-colors hover:bg-stone-100 disabled:opacity-40"
+                    >
+                      <ChevronRight className="h-4 w-4" />
+                      <span>السابق</span>
+                    </button>
+
+                    <span className="px-2 text-xs font-semibold text-stone-600 tabular-nums">
+                      {currentSeqPos !== -1
+                        ? `شريحة ${currentSeqPos + 1} من ${selectedSlideIndices.length}`
+                        : `صورة ${safeSlideIndex + 1} من ${slides.length}`}
+                    </span>
+
+                    <button
+                      type="button"
+                      disabled={!hasNextSelectedSlide}
+                      onClick={advanceToNextSelectedSlide}
+                      className="flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#1E3A8A] px-4 py-1.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#172E6E] disabled:opacity-40"
+                    >
+                      <span>التالي (إشارة الانتقال)</span>
+                      <ChevronLeft className="h-4 w-4" />
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    {selectedSlideIndices.length < slides.length && (
+                      <button
+                        type="button"
+                        onClick={selectAllSlides}
+                        className="min-h-[34px] rounded-lg border border-stone-200 bg-[#FBF9F5] px-2.5 text-[11px] font-semibold text-stone-700 hover:bg-stone-100"
+                      >
+                        تحديد كل الصور
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => setShowImageModal(true)}
+                      className="flex min-h-[34px] items-center gap-1 rounded-lg border border-dashed border-[#1E3A8A]/50 bg-[#1E3A8A]/[0.05] px-2.5 text-[11px] font-semibold text-[#1E3A8A] hover:bg-[#1E3A8A]/10"
+                    >
+                      <ImagePlus className="h-3.5 w-3.5" />
+                      <span>إضافة صور</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Selectable Slide Images Filmstrip */}
+                <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                  {slides.map((slide, idx) => {
+                    const isActive = idx === safeSlideIndex;
+                    return (
+                      <div
+                        key={slide.id}
+                        className={`relative shrink-0 overflow-hidden rounded-lg border-2 transition-all ${
+                          isActive
+                            ? 'border-[#1E3A8A] ring-2 ring-[#1E3A8A]/30'
+                            : slide.selected
+                              ? 'border-stone-300'
+                              : 'border-stone-200 opacity-45'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => goToSlide(idx)}
+                          className="block h-16 w-28 overflow-hidden bg-stone-100"
+                          title={`عرض الصورة ${idx + 1}`}
+                        >
+                          <img
+                            src={slide.imageUrl}
+                            alt={`شريحة ${idx + 1}`}
+                            referrerPolicy="no-referrer"
+                            className="h-full w-full object-cover"
+                          />
+                        </button>
+
+                        {/* Include / Exclude Checkbox for Presentation Group */}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleSlideSelected(idx);
+                          }}
+                          title={
+                            slide.selected
+                              ? 'مشمولة في العرض (اضغط للاستبعاد)'
+                              : 'مستبعدة (اضغط للتضمين في العرض)'
+                          }
+                          className={`absolute top-1 right-1 flex h-5 w-5 items-center justify-center rounded border shadow-xs ${
+                            slide.selected
+                              ? 'border-[#1E3A8A] bg-[#1E3A8A] text-white'
+                              : 'border-stone-400 bg-white/90 text-transparent'
+                          }`}
+                        >
+                          <Check className="h-3 w-3" />
+                        </button>
+
+                        {/* Delete Slide Button */}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            deleteSlideAt(idx);
+                          }}
+                          title="حذف الصورة"
+                          className="absolute top-1 left-1 flex h-5 w-5 items-center justify-center rounded bg-black/60 text-white hover:bg-red-600"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+
+                        {/* Slide Order & Quick Reorder Controls on Active Thumbnail */}
+                        <div className="flex items-center justify-between bg-stone-900/75 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              moveSlideOrder(idx, -1);
+                            }}
+                            title="تقديم"
+                            className="disabled:opacity-30"
+                          >
+                            <ChevronRight className="h-3 w-3" />
+                          </button>
+                          <span className="tabular-nums">{idx + 1}</span>
+                          <button
+                            type="button"
+                            disabled={idx === slides.length - 1}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              moveSlideOrder(idx, 1);
+                            }}
+                            title="تأخير"
+                            className="disabled:opacity-30"
+                          >
+                            <ChevronLeft className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -1536,7 +1936,6 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
       {/* Selected Element Smooth Resize & Style Bar */}
       {selectedElement && (
         <div className="fixed right-3 bottom-3 left-3 z-40 mx-auto flex max-w-4xl flex-col gap-2 rounded-2xl border border-stone-200 bg-white/95 px-3 py-2.5 shadow-lg backdrop-blur-md">
-          {/* Smooth Slider Row for Easy One-Thumb Resizing */}
           <div className="flex items-center gap-2">
             <span className="shrink-0 text-xs font-bold text-[#1E3A8A]">
               الحجم
@@ -1575,11 +1974,11 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
               }
               onPointerUp={() => {
                 setDraggingElementId(null);
-                patchActivePage({ elements: latestElementsRef.current }, true);
+                patchActiveElements(latestElementsRef.current, true);
               }}
               onTouchEnd={() => {
                 setDraggingElementId(null);
-                patchActivePage({ elements: latestElementsRef.current }, true);
+                patchActiveElements(latestElementsRef.current, true);
               }}
               aria-label="شريط تغيير الحجم بسلاسة"
               className="h-2 flex-1 cursor-pointer accent-[#1E3A8A]"
@@ -1603,7 +2002,6 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
             </button>
           </div>
 
-          {/* Action & Color Row */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
               {selectedElement.type === 'image' && (
@@ -1700,11 +2098,13 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
         </div>
       )}
 
-      {/* Immediate Image Upload Modal */}
+      {/* Multi-Image Project Slide & Overlay Upload Modal */}
       {showImageModal && (
         <ImageModal
+          projectTitle={activePage.title}
           onClose={() => setShowImageModal(false)}
-          onAddImage={handleAddUploadedImage}
+          onAddSlides={handleAddSlides}
+          onAddOverlayImage={handleAddOverlayImage}
         />
       )}
     </div>

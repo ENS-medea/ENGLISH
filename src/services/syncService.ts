@@ -32,9 +32,11 @@ export const PX_PER_CM = 96 / 2.54;
 
 export const DEFAULT_PAGE: CanvasPage = {
   id: 'page_1',
-  title: 'صفحة 1',
+  title: 'مشروع 1',
   transition: 'fade',
   elements: [],
+  slides: [],
+  currentSlideIndex: 0,
 };
 
 export const DEFAULT_CANVAS_STATE: CanvasState = {
@@ -90,16 +92,48 @@ function stripUndefined<T>(obj: T): T {
   return JSON.parse(JSON.stringify(obj)) as T;
 }
 
+function normalizeProjectTitle(title: string | undefined, idx: number): string {
+  if (!title || !title.trim()) return `مشروع ${idx + 1}`;
+  const legacyMatch = title.trim().match(/^صفحة\s+(\d+)$/);
+  if (legacyMatch) {
+    return `مشروع ${legacyMatch[1]}`;
+  }
+  return title;
+}
+
 function normalizeState(raw?: Partial<CanvasState> | null): CanvasState {
   if (!raw) return DEFAULT_CANVAS_STATE;
-  const pages =
+  const pages: CanvasPage[] =
     Array.isArray(raw.pages) && raw.pages.length > 0
-      ? raw.pages.map((p, idx) => ({
-          id: p.id || `page_${idx + 1}`,
-          title: p.title || `صفحة ${idx + 1}`,
-          transition: p.transition || 'fade',
-          elements: Array.isArray(p.elements) ? p.elements : [],
-        }))
+      ? raw.pages.map((p, idx) => {
+          const slides = Array.isArray(p.slides)
+            ? p.slides
+                .filter((s) => s && typeof s.imageUrl === 'string')
+                .map((s, sIdx) => ({
+                  id: s.id || `slide_${idx}_${sIdx}`,
+                  imageUrl: s.imageUrl,
+                  selected: s.selected !== false,
+                  fit: (s.fit === 'contain' ? 'contain' : 'cover') as
+                    | 'cover'
+                    | 'contain',
+                  elements: Array.isArray(s.elements) ? s.elements : [],
+                }))
+            : [];
+
+          const currentSlideIndex =
+            slides.length > 0 && typeof p.currentSlideIndex === 'number'
+              ? Math.max(0, Math.min(slides.length - 1, p.currentSlideIndex))
+              : 0;
+
+          return {
+            id: p.id || `page_${idx + 1}`,
+            title: normalizeProjectTitle(p.title, idx),
+            transition: p.transition || 'fade',
+            elements: Array.isArray(p.elements) ? p.elements : [],
+            slides,
+            currentSlideIndex,
+          };
+        })
       : [DEFAULT_PAGE];
 
   const currentPageIndex =
