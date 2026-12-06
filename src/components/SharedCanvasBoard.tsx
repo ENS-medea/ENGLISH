@@ -5,6 +5,7 @@ import {
   AlignLeft,
   AlignRight,
   Bold,
+  Camera,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -18,8 +19,6 @@ import {
   Layers,
   Lock,
   LogOut,
-  Maximize2,
-  Minimize2,
   Minus,
   Monitor,
   Plus,
@@ -32,8 +31,13 @@ import {
   Trash2,
   Type,
   Unlock,
+  VideoOff,
   X,
 } from 'lucide-react';
+import {
+  getInstantMediaUrl,
+  useCachedImageSrc,
+} from '../services/mediaCacheService';
 import {
   CANVAS_HEIGHT,
   DEFAULT_PAGE,
@@ -45,6 +49,7 @@ import {
   CanvasPage,
   CanvasState,
   ImageShapeMask,
+  LiveSignalState,
   PageTransitionType,
   ProjectSlide,
   ShapeVariant,
@@ -55,6 +60,7 @@ import {
   CanvasElementRenderer,
   ResizeHandleType,
 } from './CanvasElementRenderer';
+import { HandGestureController } from './HandGestureController';
 import { ImageModal } from './ImageModal';
 
 interface SharedCanvasBoardProps {
@@ -64,6 +70,10 @@ interface SharedCanvasBoardProps {
   connected: boolean;
   onPatchState: (
     partial: Partial<Omit<CanvasState, 'updatedAt'>>,
+    immediateCloudSync?: boolean
+  ) => void;
+  onPatchSignal: (
+    partial: Partial<Omit<LiveSignalState, 'updatedAt'>>,
     immediateCloudSync?: boolean
   ) => void;
   onOpenLogin: () => void;
@@ -113,38 +123,38 @@ function getPageVariants(transition: PageTransitionType) {
   switch (transition) {
     case 'slide-up':
       return {
-        initial: { opacity: 0, y: 48 },
+        initial: { opacity: 0, y: 24 },
         animate: { opacity: 1, y: 0 },
-        exit: { opacity: 0, y: -36 },
-        transition: { duration: 0.36, ease: [0.16, 1, 0.3, 1] as const },
+        exit: { opacity: 0, y: -18 },
+        transition: { duration: 0.14, ease: [0.2, 0.8, 0.2, 1] as const },
       };
     case 'slide-left':
       return {
-        initial: { opacity: 0, x: 64 },
+        initial: { opacity: 0, x: 32 },
         animate: { opacity: 1, x: 0 },
-        exit: { opacity: 0, x: -64 },
-        transition: { duration: 0.36, ease: [0.16, 1, 0.3, 1] as const },
+        exit: { opacity: 0, x: -32 },
+        transition: { duration: 0.14, ease: [0.2, 0.8, 0.2, 1] as const },
       };
     case 'slide-right':
       return {
-        initial: { opacity: 0, x: -64 },
+        initial: { opacity: 0, x: -32 },
         animate: { opacity: 1, x: 0 },
-        exit: { opacity: 0, x: 64 },
-        transition: { duration: 0.36, ease: [0.16, 1, 0.3, 1] as const },
+        exit: { opacity: 0, x: 32 },
+        transition: { duration: 0.14, ease: [0.2, 0.8, 0.2, 1] as const },
       };
     case 'zoom':
       return {
-        initial: { opacity: 0, scale: 0.9 },
+        initial: { opacity: 0, scale: 0.96 },
         animate: { opacity: 1, scale: 1 },
-        exit: { opacity: 0, scale: 1.05 },
-        transition: { duration: 0.36, ease: [0.16, 1, 0.3, 1] as const },
+        exit: { opacity: 0, scale: 1.02 },
+        transition: { duration: 0.14, ease: [0.2, 0.8, 0.2, 1] as const },
       };
     case 'flip':
       return {
-        initial: { opacity: 0, rotateY: 18, scale: 0.96 },
+        initial: { opacity: 0, rotateY: 10, scale: 0.98 },
         animate: { opacity: 1, rotateY: 0, scale: 1 },
-        exit: { opacity: 0, rotateY: -18, scale: 0.96 },
-        transition: { duration: 0.42, ease: [0.16, 1, 0.3, 1] as const },
+        exit: { opacity: 0, rotateY: -10, scale: 0.98 },
+        transition: { duration: 0.16, ease: [0.2, 0.8, 0.2, 1] as const },
       };
     case 'none':
       return {
@@ -159,7 +169,7 @@ function getPageVariants(transition: PageTransitionType) {
         initial: { opacity: 0 },
         animate: { opacity: 1 },
         exit: { opacity: 0 },
-        transition: { duration: 0.3, ease: [0.16, 1, 0.3, 1] as const },
+        transition: { duration: 0.12, ease: [0.2, 0.8, 0.2, 1] as const },
       };
   }
 }
@@ -170,6 +180,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
   transportMode,
   connected,
   onPatchState,
+  onPatchSignal,
   onOpenLogin,
   onSignOut,
 }) => {
@@ -201,7 +212,54 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
     'icons' | 'shapes' | 'image-style' | null
   >(null);
   const [showImageModal, setShowImageModal] = useState(false);
+  const [imageModalInitialMode, setImageModalInitialMode] = useState<
+    'slides' | 'overlay'
+  >('slides');
+  const [showCameraGesture, setShowCameraGesture] = useState(false);
+  const [cameraStreamPromise, setCameraStreamPromise] =
+    useState<Promise<MediaStream> | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
+
+  const handleToggleCameraGesture = () => {
+    if (showCameraGesture) {
+      setShowCameraGesture(false);
+      setCameraStreamPromise(null);
+      return;
+    }
+
+    if (
+      typeof navigator !== 'undefined' &&
+      navigator.mediaDevices &&
+      navigator.mediaDevices.getUserMedia
+    ) {
+      const streamPromise = navigator.mediaDevices
+        .getUserMedia({
+          video: {
+            facingMode: 'user',
+            width: { ideal: 640 },
+            height: { ideal: 480 },
+          },
+          audio: false,
+        })
+        .catch((err: unknown) => {
+          if (
+            err instanceof Error &&
+            (err.name === 'OverconstrainedError' ||
+              err.name === 'ConstraintNotSatisfiedError')
+          ) {
+            return navigator.mediaDevices.getUserMedia({
+              video: true,
+              audio: false,
+            });
+          }
+          throw err;
+        });
+      setCameraStreamPromise(streamPromise);
+    } else {
+      setCameraStreamPromise(null);
+    }
+    setShowCameraGesture(true);
+  };
 
   const dragInfoRef = useRef<{
     mode: 'move-el' | 'resize-el' | 'pan-page' | 'laser';
@@ -231,6 +289,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
       : 0;
   const activeSlide: ProjectSlide | null =
     slides.length > 0 ? slides[safeSlideIndex] : null;
+  const cachedActiveSlideUrl = useCachedImageSrc(activeSlide?.imageUrl);
   const elements = activeSlide ? activeSlide.elements : activePage.elements;
 
   const logicalStageHeight = activeSlide ? SCREEN_HEIGHT : CANVAS_HEIGHT;
@@ -248,55 +307,71 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
   const bodyBold = Boolean(activePage.bodyBold);
   const bodyLocked = Boolean(activePage.bodyLocked);
 
-  const isAllLocked =
-    (activeSlide ? true : bodyLocked) &&
-    (elements.length === 0 || elements.every((el) => Boolean(el.locked)));
+  const isAllLocked = activeSlide
+    ? elements.length > 0 && elements.every((el) => Boolean(el.locked))
+    : bodyLocked && elements.every((el) => Boolean(el.locked));
 
   const selectedSlideIndices = slides
     .map((s, idx) => (s.selected ? idx : -1))
     .filter((idx) => idx !== -1);
 
-  const currentSeqPos = selectedSlideIndices.indexOf(safeSlideIndex);
   const hasPrevSelectedSlide = slides.some(
     (s, idx) => s.selected && idx < safeSlideIndex
   );
   const hasNextSelectedSlide = slides.some(
     (s, idx) => s.selected && idx > safeSlideIndex
   );
+  const hasActiveSlide = Boolean(activeSlide);
 
   useEffect(() => {
     const el = viewportRef.current;
-    if (!el) return;
 
     const updateSize = () => {
+      if (!el) {
+        setViewportSize({
+          width: window.innerWidth,
+          height: window.innerHeight,
+        });
+        return;
+      }
+      const cs = window.getComputedStyle(el);
+      const padX =
+        (parseFloat(cs.paddingLeft || '0') || 0) +
+        (parseFloat(cs.paddingRight || '0') || 0);
+      const innerWidth = Math.max(
+        0,
+        (el.clientWidth || window.innerWidth) - padX
+      );
       setViewportSize({
-        width: el.clientWidth || window.innerWidth,
+        width: innerWidth || window.innerWidth,
         height: el.clientHeight || window.innerHeight,
       });
     };
 
     updateSize();
-    const observer = new ResizeObserver(updateSize);
-    observer.observe(el);
+    const observer = el ? new ResizeObserver(updateSize) : null;
+    if (observer && el) {
+      observer.observe(el);
+    }
     window.addEventListener('resize', updateSize);
     return () => {
-      observer.disconnect();
+      observer?.disconnect();
       window.removeEventListener('resize', updateSize);
     };
-  }, [isAuthenticated]);
+  }, [isAuthenticated, hasActiveSlide]);
 
   const frameHorizontalChrome = isAuthenticated
     ? viewportSize.width < 640
-      ? 20
-      : 48
+      ? 4
+      : 12
     : 0;
 
   const targetFrameWidth = isAuthenticated
     ? Math.min(
         DESIGN_WIDTH,
-        Math.max(240, viewportSize.width - frameHorizontalChrome)
+        Math.max(220, Math.floor(viewportSize.width - frameHorizontalChrome))
       )
-    : Math.max(240, viewportSize.width);
+    : Math.max(220, Math.floor(viewportSize.width));
 
   const stageScale = targetFrameWidth / DESIGN_WIDTH;
   const scaledWidth = Math.round(DESIGN_WIDTH * stageScale);
@@ -381,7 +456,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
     }
 
     const scrollRatio = computeScrollRatio();
-    onPatchState(
+    onPatchSignal(
       {
         viewport: {
           ...state.viewport,
@@ -392,7 +467,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
     );
 
     scrollBroadcastTimerRef.current = window.setTimeout(() => {
-      onPatchState(
+      onPatchSignal(
         {
           viewport: {
             ...state.viewport,
@@ -441,28 +516,25 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
   };
 
   const handleToggleLockAll = () => {
-    const nextLocked = !isAllLocked;
-    const nextElements = latestElementsRef.current.map((el) => ({
-      ...el,
-      locked: nextLocked,
-    }));
-    latestElementsRef.current = nextElements;
+    if (!isAllLocked) {
+      const nextElements = latestElementsRef.current.map((el) => ({
+        ...el,
+        locked: true,
+      }));
+      latestElementsRef.current = nextElements;
 
-    if (activeSlide) {
-      const nextSlides = slides.map((s, idx) =>
-        idx === safeSlideIndex ? { ...s, elements: nextElements } : s
-      );
-      patchActivePage({ slides: nextSlides }, true);
-    } else {
-      patchActivePage(
-        { elements: nextElements, bodyLocked: nextLocked },
-        true
-      );
-    }
-
-    if (nextLocked) {
+      if (activeSlide) {
+        const nextSlides = slides.map((s, idx) =>
+          idx === safeSlideIndex ? { ...s, elements: nextElements } : s
+        );
+        patchActivePage({ slides: nextSlides }, true);
+      } else {
+        patchActivePage({ elements: nextElements, bodyLocked: true }, true);
+      }
       setEditingTextId(null);
       setShowWordEditor(false);
+    } else if (!activeSlide && bodyLocked) {
+      patchActivePage({ bodyLocked: false }, true);
     }
   };
 
@@ -502,7 +574,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
 
   const switchToProject = (index: number) => {
     const clamped = Math.max(0, Math.min(pages.length - 1, index));
-    onPatchState(
+    onPatchSignal(
       {
         currentPageIndex: clamped,
         viewport: { ...state.viewport, scrollRatio: 0 },
@@ -535,14 +607,14 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
     setActivePopover(null);
   };
 
-  // Project Slide Management & Presentation Advance Signal
+  // Project Slide Management & Presentation Signal-Only Advance
   const handleAddSlides = (urls: string[]) => {
     if (urls.length === 0) return;
     const newSlides: ProjectSlide[] = urls.map((url, idx) => ({
       id: `slide_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 5)}`,
       imageUrl: url,
       selected: true,
-      fit: 'cover',
+      fit: 'contain',
       elements: [],
     }));
     const firstAddedIndex = slides.length;
@@ -561,7 +633,16 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
   const goToSlide = (index: number) => {
     if (slides.length === 0) return;
     const clamped = Math.max(0, Math.min(slides.length - 1, index));
-    patchActivePage({ currentSlideIndex: clamped }, true);
+    // Transmit ONLY the lightweight slide-index signal (images already cached locally)
+    onPatchSignal(
+      {
+        currentPageIndex: safePageIndex,
+        slideIndices: {
+          [activePage.id]: clamped,
+        },
+      },
+      true
+    );
     setSelectedId(null);
     setEditingTextId(null);
     setActivePopover(null);
@@ -596,16 +677,6 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
 
   const selectAllSlides = () => {
     const nextSlides = slides.map((s) => ({ ...s, selected: true }));
-    patchActivePage({ slides: nextSlides }, true);
-  };
-
-  const toggleActiveSlideFit = () => {
-    if (!activeSlide) return;
-    const nextFit: 'cover' | 'contain' =
-      activeSlide.fit === 'contain' ? 'cover' : 'contain';
-    const nextSlides = slides.map((s, idx) =>
-      idx === safeSlideIndex ? { ...s, fit: nextFit } : s
-    );
     patchActivePage({ slides: nextSlides }, true);
   };
 
@@ -795,7 +866,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
       width: w,
       height: h,
       imageUrl: payload.url,
-      imageFit: 'cover',
+      imageFit: 'contain',
       imageShape: payload.shape,
       imageBorderColor: '#FFFFFF',
       imageBorderWidth: payload.shape === 'frame' ? 3 : 0,
@@ -816,10 +887,32 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
     patch: Partial<CanvasElement>,
     immediate = true
   ) => {
+    const target = latestElementsRef.current.find((item) => item.id === id);
+    if (!target) return;
+    if (target.locked && patch.locked !== false) {
+      return;
+    }
     const next = latestElementsRef.current.map((el) =>
       el.id === id ? { ...el, ...patch } : el
     );
     patchActiveElements(next, immediate);
+  };
+
+  const toggleElementLock = (id: string) => {
+    const target = latestElementsRef.current.find((item) => item.id === id);
+    if (!target) return;
+    const nextLocked = !target.locked;
+    const next = latestElementsRef.current.map((el) =>
+      el.id === id ? { ...el, locked: nextLocked } : el
+    );
+    patchActiveElements(next, true);
+    if (nextLocked) {
+      if (editingTextId === id) setEditingTextId(null);
+      if (draggingElementId === id) setDraggingElementId(null);
+      if (activePopover === 'image-style' && selectedId === id) {
+        setActivePopover(null);
+      }
+    }
   };
 
   const scaleElementUniformly = (
@@ -887,7 +980,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
 
   const toggleSyncPageMovement = () => {
     const nextActive = !state.viewport.syncActive;
-    onPatchState(
+    onPatchSignal(
       {
         viewport: {
           scrollRatio: computeScrollRatio(),
@@ -900,7 +993,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
 
   const toggleLaserMode = () => {
     const pos = getSpawnPosition(10);
-    onPatchState(
+    onPatchSignal(
       {
         laser: {
           active: !state.laser.active,
@@ -955,7 +1048,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
         origScrollTop: 0,
       };
       (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
-      onPatchState(
+      onPatchSignal(
         {
           laser: {
             active: true,
@@ -1009,7 +1102,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
         )
       );
       scheduleSmoothUpdate(() => {
-        onPatchState(
+        onPatchSignal(
           {
             laser: {
               active: true,
@@ -1027,7 +1120,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
       const dy = clientY - drag.startClientY;
       viewportRef.current.scrollTop = drag.origScrollTop - dy;
       scheduleSmoothUpdate(() => {
-        onPatchState(
+        onPatchSignal(
           {
             viewport: {
               scrollRatio: computeScrollRatio(),
@@ -1164,7 +1257,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
     }
 
     if (mode === 'pan-page') {
-      onPatchState(
+      onPatchSignal(
         {
           viewport: {
             scrollRatio: computeScrollRatio(),
@@ -1176,7 +1269,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
     } else if (mode === 'move-el' || mode === 'resize-el') {
       patchActiveElements(latestElementsRef.current, true);
     } else if (mode === 'laser') {
-      onPatchState({ laser: state.laser }, true);
+      onPatchSignal({ laser: state.laser }, true);
     }
   };
 
@@ -1199,11 +1292,13 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
       dir="ltr"
       style={{
         width: `${scaledWidth}px`,
+        maxWidth: '100%',
         height: `${scaledHeight}px`,
+        contain: 'layout style',
       }}
-      className="relative overflow-hidden bg-white"
+      className="relative box-border max-w-full overflow-hidden bg-white"
     >
-      <AnimatePresence mode="wait">
+      <AnimatePresence initial={false}>
         <motion.div
           key={transitionKey}
           ref={boardRef}
@@ -1221,24 +1316,25 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
             transform: `scale(${stageScale})`,
             transformOrigin: 'top left',
           }}
-          className={`absolute top-0 left-0 overflow-hidden bg-white ${
+          className={`absolute top-0 left-0 flex items-center justify-center overflow-hidden bg-white ${
             isAuthenticated && state.viewport.syncActive
               ? 'touch-none'
               : 'touch-pan-y'
           }`}
         >
-          {/* Full-screen Slide Workspace Image filling the 1280x720 Computer Screen */}
+          {/* Full 100% Slide Image inside the Computer Screen Frame (Zero Cropping) */}
           {activeSlide && (
             <img
-              src={activeSlide.imageUrl}
+              src={cachedActiveSlideUrl || activeSlide.imageUrl}
               alt="شريحة العرض"
               referrerPolicy="no-referrer"
               draggable={false}
-              className={`pointer-events-none absolute inset-0 h-full w-full select-none ${
-                activeSlide.fit === 'contain'
-                  ? 'bg-stone-950 object-contain'
-                  : 'object-cover'
-              }`}
+              style={{
+                objectFit: 'contain',
+                maxWidth: '100%',
+                maxHeight: '100%',
+              }}
+              className="pointer-events-none block h-full w-full max-h-full max-w-full object-contain select-none"
             />
           )}
 
@@ -1258,13 +1354,13 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                 setSelectedId(null);
                 setShowWordEditor(true);
               }}
-              className={`absolute inset-0 z-0 px-16 py-12 ${
+              className={`absolute inset-0 z-0 box-border max-w-full overflow-hidden px-12 py-10 ${
                 isAuthenticated && !bodyLocked ? 'cursor-text' : ''
               }`}
             >
               {bodyText ? (
                 <div
-                  className="w-full whitespace-pre-wrap break-words leading-relaxed"
+                  className="box-border w-full max-w-full whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed"
                   style={{
                     fontSize: `${bodyFontSize}px`,
                     color: bodyColor,
@@ -1275,7 +1371,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                   {bodyText}
                 </div>
               ) : isAuthenticated ? (
-                <p className="select-none text-2xl text-stone-300">
+                <p className="box-border w-full max-w-full select-none text-[32px] leading-relaxed break-words [overflow-wrap:anywhere] text-stone-400">
                   ورقة بيضاء للكتابة والتصميم — اضغط هنا للكتابة مثل ورقة وورد، أو أضف نصوصاً وصوراً وأشكالاً من الأعلى…
                 </p>
               ) : null}
@@ -1300,7 +1396,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                   width: `${DESIGN_WIDTH}px`,
                   height: `${SCREEN_HEIGHT}px`,
                 }}
-                className="absolute top-0 left-0 border-[5px] border-[#1E3A8A]/85"
+                className="box-border absolute top-0 left-0 border-[5px] border-[#1E3A8A]/85"
               />
             </div>
           )}
@@ -1359,6 +1455,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                 setEditingTextId(null);
                 patchActiveElements(latestElementsRef.current, true);
               }}
+              onToggleLock={() => toggleElementLock(el.id)}
               onResizePointerDown={(e, handle) => {
                 if (!isAuthenticated || el.locked) return;
                 setDraggingElementId(el.id);
@@ -1406,15 +1503,111 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
     </div>
   );
 
-  // UNAUTHENTICATED VIEW: Pure white blank Word page / slide with ONLY Lock button
+  // UNAUTHENTICATED MAIN DISPLAY VIEW: Full 100% centered uncropped image or Word sheet + Lock button
   if (!isAuthenticated) {
+    if (activeSlide) {
+      return (
+        <div className="relative box-border flex h-screen w-full max-w-full items-center justify-center overflow-hidden bg-white text-[#1C1917] supports-[height:100dvh]:h-dvh">
+          <AnimatePresence initial={false}>
+            <motion.div
+              key={transitionKey}
+              initial={pageAnim.initial}
+              animate={pageAnim.animate}
+              exit={pageAnim.exit}
+              transition={pageAnim.transition}
+              className="absolute inset-0 flex h-full w-full items-center justify-center overflow-hidden bg-white"
+            >
+              <img
+                src={cachedActiveSlideUrl || activeSlide.imageUrl}
+                alt="شريحة العرض"
+                referrerPolicy="no-referrer"
+                draggable={false}
+                style={{
+                  objectFit: 'contain',
+                  maxWidth: '100%',
+                  maxHeight: '100vh',
+                }}
+                className="block h-full w-full max-h-screen max-w-full object-contain select-none"
+              />
+
+              {(elements.length > 0 || state.laser.active) && (
+                <div
+                  dir="ltr"
+                  style={{
+                    width: `${scaledWidth}px`,
+                    height: `${scaledHeight}px`,
+                  }}
+                  className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 overflow-hidden"
+                >
+                  <div
+                    style={{
+                      width: `${DESIGN_WIDTH}px`,
+                      height: `${logicalStageHeight}px`,
+                      transform: `scale(${stageScale})`,
+                      transformOrigin: 'top left',
+                    }}
+                    className="relative"
+                  >
+                    {elements.map((el) => (
+                      <CanvasElementRenderer
+                        key={el.id}
+                        element={el}
+                        stageScale={stageScale}
+                        isSelected={false}
+                        isEditingText={false}
+                        isAuthenticated={false}
+                        isBeingDragged={false}
+                      />
+                    ))}
+
+                    {state.laser.active && (
+                      <motion.div
+                        animate={{
+                          left: `${state.laser.x}%`,
+                          top: state.laser.y,
+                        }}
+                        transition={{
+                          type: 'spring',
+                          stiffness: 380,
+                          damping: 32,
+                          mass: 0.4,
+                        }}
+                        className="pointer-events-none absolute z-50 -translate-x-1/2 -translate-y-1/2"
+                        aria-hidden="true"
+                      >
+                        <span className="block h-12 w-12 rounded-full bg-red-600/25 blur-[3px]" />
+                        <span className="absolute top-1/2 left-1/2 block h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-red-600 ring-2 ring-white" />
+                      </motion.div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </motion.div>
+          </AnimatePresence>
+
+          <button
+            type="button"
+            onClick={onOpenLogin}
+            aria-label="تسجيل دخول المقدم"
+            title="تسجيل الدخول للتحكم"
+            className="fixed right-5 bottom-5 z-50 flex h-12 w-12 items-center justify-center rounded-xl border border-stone-300 bg-white/95 text-stone-700 shadow-sm backdrop-blur-sm transition-colors hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-[#1E3A8A]"
+          >
+            <Lock className="h-5 w-5" />
+          </button>
+        </div>
+      );
+    }
+
     return (
-      <div className="relative h-screen w-screen overflow-hidden bg-white text-[#1C1917]">
+      <div className="relative box-border h-screen w-full max-w-full overflow-hidden bg-white text-[#1C1917] supports-[height:100dvh]:h-dvh">
         <div
           ref={viewportRef}
-          className="h-full w-full overflow-x-hidden overflow-y-auto bg-white"
+          className="box-border h-full w-full max-w-full overflow-x-hidden overflow-y-auto bg-white"
         >
-          <div style={{ paddingBottom: `${scrollBottomSpacer}px` }}>
+          <div
+            style={{ paddingBottom: `${scrollBottomSpacer}px` }}
+            className="box-border flex w-full max-w-full min-w-0 flex-col items-center overflow-x-hidden"
+          >
             {renderScaledStage()}
           </div>
         </div>
@@ -1441,12 +1634,12 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
     : 100;
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#EBEEF3] text-[#1C1917]">
+    <div className="box-border flex h-screen w-full max-w-full flex-col overflow-hidden bg-[#EBEEF3] text-[#1C1917] supports-[height:100dvh]:h-dvh">
       {/* Docked Presenter Toolbars */}
-      <div className="z-30 shrink-0 border-b border-stone-300/90 bg-white/95 px-2.5 py-2 backdrop-blur-md">
-        <div className="mx-auto flex max-w-6xl flex-col gap-1.5">
+      <div className="z-30 box-border w-full max-w-full shrink-0 border-b border-stone-300/90 bg-white/95 px-2 py-2 backdrop-blur-md sm:px-2.5">
+        <div className="mx-auto flex w-full max-w-6xl min-w-0 flex-col gap-1.5">
           {/* Primary Tools Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-stone-200 bg-[#F8FAFC] p-1.5">
+          <div className="box-border flex w-full max-w-full min-w-0 flex-wrap items-center justify-between gap-1.5 rounded-xl border border-stone-200 bg-[#F8FAFC] p-1.5">
             <div className="flex flex-wrap items-center gap-1">
               {!activeSlide && (
                 <button
@@ -1472,12 +1665,13 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                 onClick={() => {
                   setActivePopover(null);
                   setShowWordEditor(false);
+                  setImageModalInitialMode('overlay');
                   setShowImageModal(true);
                 }}
                 className="flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#1E3A8A] px-2.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#172E6E]"
               >
                 <ImagePlus className="h-4 w-4" />
-                <span>رفع صور</span>
+                <span>إضافة صورة</span>
               </button>
 
               <button
@@ -1619,11 +1813,18 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                       setConfirmClear(true);
                       window.setTimeout(() => setConfirmClear(false), 3000);
                     } else {
+                      const lockedElements = latestElementsRef.current.filter(
+                        (el) => Boolean(el.locked)
+                      );
                       if (activeSlide) {
-                        patchActiveElements([], true);
+                        patchActiveElements(lockedElements, true);
                       } else {
                         patchActivePage(
-                          { elements: [], bodyText: '', bodyLocked: false },
+                          {
+                            elements: lockedElements,
+                            bodyText: bodyLocked ? bodyText : '',
+                            bodyLocked,
+                          },
                           true
                         );
                       }
@@ -1654,9 +1855,9 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
             </div>
           </div>
 
-          {/* Projects Switcher & Slide Transition Bar (مشروع 1، مشروع 2...) */}
-          <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-stone-200 bg-white px-2.5 py-1.5">
-            <div className="flex max-w-full flex-wrap items-center gap-1">
+          {/* Projects Switcher, Project Numbered Upload & Camera Buttons (مشروع 1، مشروع 2...) */}
+          <div className="box-border flex w-full max-w-full min-w-0 flex-wrap items-center justify-between gap-1.5 rounded-xl border border-stone-200 bg-white px-2.5 py-1.5">
+            <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1">
               <button
                 type="button"
                 disabled={safePageIndex <= 0}
@@ -1703,9 +1904,49 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                 <FolderPlus className="h-3.5 w-3.5" />
                 <span>مشروع جديد</span>
               </button>
+
+              <span
+                aria-hidden="true"
+                className="mx-1 hidden h-5 w-px bg-stone-200 sm:inline-block"
+              />
+
+              {/* Dedicated Project Action 1: Upload & Number 10+ Images */}
+              <button
+                type="button"
+                onClick={() => {
+                  setActivePopover(null);
+                  setShowWordEditor(false);
+                  setImageModalInitialMode('slides');
+                  setShowImageModal(true);
+                }}
+                className="flex min-h-[34px] items-center gap-1.5 rounded-lg bg-[#1E3A8A] px-2.5 py-1 text-xs font-semibold text-white transition-colors hover:bg-[#172E6E]"
+              >
+                <ImagePlus className="h-3.5 w-3.5" />
+                <span>رفع الصور وترقيمها</span>
+              </button>
+
+              {/* Dedicated Project Action 2: Camera Hand Gesture Control */}
+              <button
+                type="button"
+                onClick={handleToggleCameraGesture}
+                className={`flex min-h-[34px] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                  showCameraGesture
+                    ? 'border-emerald-700 bg-emerald-700 text-white hover:bg-emerald-800'
+                    : 'border-stone-300 bg-[#F8FAFC] text-[#1C1917] hover:bg-stone-100'
+                }`}
+              >
+                {showCameraGesture ? (
+                  <VideoOff className="h-3.5 w-3.5" />
+                ) : (
+                  <Camera className="h-3.5 w-3.5 text-[#1E3A8A]" />
+                )}
+                <span>
+                  {showCameraGesture ? 'إيقاف الكاميرا' : 'تشغيل الكاميرا'}
+                </span>
+              </button>
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
               <label
                 htmlFor="page-transition-select"
                 className="text-[11px] font-semibold text-stone-500"
@@ -1748,76 +1989,108 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
       <div
         ref={viewportRef}
         onScroll={handleContainerScroll}
-        className={`flex-1 overflow-x-hidden overflow-y-auto px-2 py-3 sm:px-6 sm:py-4 ${
+        className={`box-border min-h-0 w-full max-w-full flex-1 overflow-x-hidden overflow-y-auto px-2 py-3 sm:px-6 sm:py-4 ${
           state.viewport.syncActive && !activeSlide ? 'cursor-ns-resize' : ''
         }`}
       >
         <div
           style={{ paddingBottom: `${scrollBottomSpacer}px` }}
-          className="flex flex-col items-center gap-3"
+          className="box-border flex w-full max-w-full min-w-0 flex-col items-center gap-3"
         >
           {/* Minimal Label Above White Word Page / Computer Frame */}
           <div
-            style={{ width: `${scaledWidth}px` }}
-            className="flex items-center justify-between px-1 text-[11px] font-semibold text-[#1E3A8A]"
+            style={{ width: `${scaledWidth}px`, maxWidth: '100%' }}
+            className="box-border flex min-w-0 max-w-full flex-wrap items-center justify-between gap-1.5 px-1 text-[11px] font-semibold text-[#1E3A8A]"
           >
-            <div className="flex items-center gap-1.5">
-              <Monitor className="h-3.5 w-3.5" />
-              <span>ورقة العمل ({activePage.title}) — حدود شاشة الحاسوب</span>
+            <div className="flex min-w-0 items-center gap-1.5">
+              <Monitor className="h-3.5 w-3.5 shrink-0" />
+              <span className="break-words">
+                ورقة العمل ({activePage.title}) — حدود شاشة الحاسوب
+                {activeSlide ? ` · صورة رقم ${safeSlideIndex + 1}` : ''}
+              </span>
             </div>
             {activeSlide ? (
-              <button
-                type="button"
-                onClick={toggleActiveSlideFit}
-                className="flex items-center gap-1 rounded-md border border-[#1E3A8A]/25 bg-white px-2 py-0.5 text-[10px] font-semibold text-[#1E3A8A] hover:bg-[#1E3A8A]/5"
-              >
-                {activeSlide.fit === 'contain' ? (
-                  <>
-                    <Maximize2 className="h-3 w-3" />
-                    <span>تحويل إلى ملء الشاشة</span>
-                  </>
-                ) : (
-                  <>
-                    <Minimize2 className="h-3 w-3" />
-                    <span>احتواء الصورة كاملة</span>
-                  </>
-                )}
-              </button>
+              <span className="shrink-0 text-[10px] text-emerald-700">
+                عرض الصورة كاملة 100% بدون قص
+              </span>
             ) : (
-              <span className="text-[10px] text-stone-500">
+              <span className="shrink-0 text-[10px] text-stone-500">
                 {bodyLocked ? 'نص الورقة مقفول' : 'اضغط على الورقة للكتابة'}
               </span>
             )}
           </div>
 
-          <div className="overflow-hidden rounded-sm border border-stone-300 bg-white shadow-[0_4px_20px_rgba(0,0,0,0.08)]">
+          <div className="box-border max-w-full overflow-hidden rounded-sm border border-stone-300 bg-white shadow-[0_4px_20px_rgba(0,0,0,0.08)]">
             {renderScaledStage()}
           </div>
 
-          {/* Slide Sequence Controls & Selectable Images Strip */}
+          {/* Live Camera Hand-Gesture Panel when Enabled */}
+          {showCameraGesture && (
+            <div
+              style={{ width: `${scaledWidth}px`, maxWidth: '100%' }}
+              className="box-border max-w-full"
+            >
+              <HandGestureController
+                totalSlides={slides.length}
+                currentSlideNumber={slides.length > 0 ? safeSlideIndex + 1 : 0}
+                initialStreamPromise={cameraStreamPromise}
+                onSelectSlideNumber={(num) => goToSlide(num - 1)}
+                onClose={() => {
+                  setShowCameraGesture(false);
+                  setCameraStreamPromise(null);
+                }}
+              />
+            </div>
+          )}
+
+          {/* Project Numbered Images & Camera Controls Dock */}
           <div
-            style={{ width: `${scaledWidth}px` }}
-            className="rounded-xl border border-stone-200 bg-white p-2.5 shadow-sm"
+            style={{ width: `${scaledWidth}px`, maxWidth: '100%' }}
+            className="box-border max-w-full rounded-xl border border-stone-200 bg-white p-2.5 shadow-sm"
           >
             {slides.length === 0 ? (
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs text-stone-600">
-                  ورقة بيضاء جاهزة للكتابة والتصميم، أو يمكنك رفع صور شرائح لتملأ
-                  الشاشة في <strong>{activePage.title}</strong>.
+                <p className="min-w-0 flex-1 text-xs leading-relaxed break-words text-stone-600">
+                  ورقة بيضاء جاهزة للكتابة والتصميم، أو يمكنك رفع 10 صور أو أكثر
+                  وترقيمها في <strong>{activePage.title}</strong> للتحكم بها
+                  بالكاميرا.
                 </p>
-                <button
-                  type="button"
-                  onClick={() => setShowImageModal(true)}
-                  className="flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#1E3A8A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#172E6E]"
-                >
-                  <ImagePlus className="h-4 w-4" />
-                  <span>رفع صور الشرائح</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setImageModalInitialMode('slides');
+                      setShowImageModal(true);
+                    }}
+                    className="flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#1E3A8A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#172E6E]"
+                  >
+                    <ImagePlus className="h-4 w-4" />
+                    <span>رفع الصور وترقيمها</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleToggleCameraGesture}
+                    className={`flex min-h-[38px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                      showCameraGesture
+                        ? 'border-emerald-700 bg-emerald-700 text-white'
+                        : 'border-stone-300 bg-[#F8FAFC] text-[#1C1917] hover:bg-stone-100'
+                    }`}
+                  >
+                    {showCameraGesture ? (
+                      <VideoOff className="h-4 w-4" />
+                    ) : (
+                      <Camera className="h-4 w-4 text-[#1E3A8A]" />
+                    )}
+                    <span>
+                      {showCameraGesture ? 'إيقاف الكاميرا' : 'تشغيل الكاميرا'}
+                    </span>
+                  </button>
+                </div>
               </div>
             ) : (
               <div className="flex flex-col gap-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
                       disabled={!hasPrevSelectedSlide}
@@ -1829,9 +2102,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                     </button>
 
                     <span className="px-2 text-xs font-semibold text-stone-600 tabular-nums">
-                      {currentSeqPos !== -1
-                        ? `شريحة ${currentSeqPos + 1} من ${selectedSlideIndices.length}`
-                        : `صورة ${safeSlideIndex + 1} من ${slides.length}`}
+                      صورة رقم {safeSlideIndex + 1} من {slides.length}
                     </span>
 
                     <button
@@ -1845,7 +2116,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                     </button>
                   </div>
 
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     {selectedSlideIndices.length < slides.length && (
                       <button
                         type="button"
@@ -1858,11 +2129,33 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
 
                     <button
                       type="button"
-                      onClick={() => setShowImageModal(true)}
-                      className="flex min-h-[34px] items-center gap-1 rounded-lg border border-dashed border-[#1E3A8A]/50 bg-[#1E3A8A]/[0.05] px-2.5 text-[11px] font-semibold text-[#1E3A8A] hover:bg-[#1E3A8A]/10"
+                      onClick={() => {
+                        setImageModalInitialMode('slides');
+                        setShowImageModal(true);
+                      }}
+                      className="flex min-h-[34px] items-center gap-1 rounded-lg bg-[#1E3A8A] px-2.5 text-[11px] font-semibold text-white hover:bg-[#172E6E]"
                     >
                       <ImagePlus className="h-3.5 w-3.5" />
-                      <span>إضافة صور</span>
+                      <span>رفع الصور وترقيمها</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleToggleCameraGesture}
+                      className={`flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 text-[11px] font-semibold transition-colors ${
+                        showCameraGesture
+                          ? 'border-emerald-700 bg-emerald-700 text-white'
+                          : 'border-stone-300 bg-[#F8FAFC] text-[#1C1917] hover:bg-stone-100'
+                      }`}
+                    >
+                      {showCameraGesture ? (
+                        <VideoOff className="h-3.5 w-3.5" />
+                      ) : (
+                        <Camera className="h-3.5 w-3.5 text-[#1E3A8A]" />
+                      )}
+                      <span>
+                        {showCameraGesture ? 'إيقاف الكاميرا' : 'تشغيل الكاميرا'}
+                      </span>
                     </button>
                   </div>
                 </div>
@@ -1870,6 +2163,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                 <div className="flex items-center gap-2 overflow-x-auto pb-1">
                   {slides.map((slide, idx) => {
                     const isActive = idx === safeSlideIndex;
+                    const slideNumber = idx + 1;
                     return (
                       <div
                         key={slide.id}
@@ -1884,15 +2178,18 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                         <button
                           type="button"
                           onClick={() => goToSlide(idx)}
-                          className="block h-16 w-28 overflow-hidden bg-stone-100"
-                          title={`عرض الصورة ${idx + 1}`}
+                          className="relative block h-16 w-28 overflow-hidden bg-white"
+                          title={`عرض الصورة رقم ${slideNumber}`}
                         >
                           <img
-                            src={slide.imageUrl}
-                            alt={`شريحة ${idx + 1}`}
+                            src={getInstantMediaUrl(slide.imageUrl) || slide.imageUrl}
+                            alt={`صورة رقم ${slideNumber}`}
                             referrerPolicy="no-referrer"
-                            className="h-full w-full object-cover"
+                            className="h-full w-full object-contain"
                           />
+                          <span className="absolute bottom-1 left-1 rounded bg-black/80 px-1.5 py-0.5 text-[11px] font-extrabold text-white tabular-nums">
+                            {slideNumber}
+                          </span>
                         </button>
 
                         <button
@@ -1927,7 +2224,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                           <X className="h-3 w-3" />
                         </button>
 
-                        <div className="flex items-center justify-between bg-stone-900/75 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                        <div className="flex items-center justify-between bg-stone-900/85 px-1.5 py-0.5 text-[11px] font-bold text-white">
                           <button
                             type="button"
                             disabled={idx === 0}
@@ -1935,12 +2232,12 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                               e.stopPropagation();
                               moveSlideOrder(idx, -1);
                             }}
-                            title="تقديم"
+                            title="تقديم الترقيم"
                             className="disabled:opacity-30"
                           >
                             <ChevronRight className="h-3 w-3" />
                           </button>
-                          <span className="tabular-nums">{idx + 1}</span>
+                          <span className="tabular-nums">#{slideNumber}</span>
                           <button
                             type="button"
                             disabled={idx === slides.length - 1}
@@ -1948,7 +2245,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                               e.stopPropagation();
                               moveSlideOrder(idx, 1);
                             }}
-                            title="تأخير"
+                            title="تأخير الترقيم"
                             className="disabled:opacity-30"
                           >
                             <ChevronLeft className="h-3 w-3" />
@@ -1966,9 +2263,9 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
 
       {/* Word Sheet Direct Writing & Formatting Panel */}
       {showWordEditor && !activeSlide && (
-        <div className="fixed right-3 bottom-3 left-3 z-40 mx-auto max-w-3xl rounded-2xl border border-stone-300 bg-white p-3 shadow-xl">
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 pb-2">
-            <div className="flex flex-wrap items-center gap-1.5">
+        <div className="fixed inset-x-2 bottom-3 z-40 mx-auto box-border w-auto max-w-[min(48rem,calc(100%-16px))] overflow-x-hidden rounded-2xl border border-stone-300 bg-white p-3 shadow-xl sm:inset-x-3">
+          <div className="mb-2 flex min-w-0 max-w-full flex-wrap items-center justify-between gap-2 border-b border-stone-100 pb-2">
+            <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
               <span className="text-xs font-bold text-[#1E3A8A]">
                 تحرير ورقة وورد
               </span>
@@ -2125,14 +2422,14 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                 ? 'النص مقفول حالياً — اضغط "فك قفل النص" للتعديل.'
                 : 'اكتب هنا مباشرة لتظهر الكتابة فوراً على الورقة البيضاء وعلى جميع الأجهزة…'
             }
-            className="w-full resize-y rounded-xl border border-stone-200 bg-[#F8FAFC] p-3 text-base leading-relaxed text-[#1C1917] focus:border-[#1E3A8A] focus:bg-white focus:outline-none read-only:opacity-70"
+            className="box-border w-full max-w-full resize-y rounded-xl border border-stone-200 bg-[#F8FAFC] p-3 text-base leading-relaxed text-[#1C1917] focus:border-[#1E3A8A] focus:bg-white focus:outline-none read-only:opacity-70"
           />
         </div>
       )}
 
       {/* Icons Popover Picker */}
       {activePopover === 'icons' && (
-        <div className="fixed top-28 right-4 left-4 z-40 mx-auto max-w-md rounded-2xl border border-stone-200 bg-white p-4 shadow-lg">
+        <div className="fixed inset-x-2 top-28 z-40 mx-auto box-border w-auto max-w-[min(28rem,calc(100%-16px))] overflow-x-hidden rounded-2xl border border-stone-200 bg-white p-4 shadow-lg sm:inset-x-4">
           <div className="mb-3 flex items-center justify-between">
             <h3 className="text-xs font-semibold text-stone-600">
               اختر أيقونة لإضافتها
@@ -2145,7 +2442,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
               <X className="h-4 w-4" />
             </button>
           </div>
-          <div className="grid grid-cols-6 gap-2">
+          <div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
             {AVAILABLE_ICONS.map(({ name, label, Icon }) => (
               <button
                 key={name}
@@ -2166,7 +2463,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
 
       {/* Shapes Popover Picker */}
       {activePopover === 'shapes' && (
-        <div className="fixed top-28 right-4 left-4 z-40 mx-auto max-w-md rounded-2xl border border-stone-200 bg-white p-4 shadow-lg">
+        <div className="fixed inset-x-2 top-28 z-40 mx-auto box-border w-auto max-w-[min(28rem,calc(100%-16px))] overflow-x-hidden rounded-2xl border border-stone-200 bg-white p-4 shadow-lg sm:inset-x-4">
           <div className="mb-3 flex items-center justify-between">
             <h3 className="text-xs font-semibold text-stone-600">
               اختر شكلاً لإضافته
@@ -2199,7 +2496,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
         selectedElement.type === 'image' &&
         !selectedElement.locked &&
         activePopover === 'image-style' && (
-          <div className="fixed right-3 bottom-28 left-3 z-40 mx-auto max-w-lg rounded-2xl border border-stone-200 bg-white p-4 shadow-xl">
+          <div className="fixed inset-x-2 bottom-28 z-40 mx-auto box-border w-auto max-w-[min(32rem,calc(100%-16px))] overflow-x-hidden rounded-2xl border border-stone-200 bg-white p-4 shadow-xl sm:inset-x-3">
             <div className="mb-3 flex items-center justify-between border-b border-stone-100 pb-2">
               <span className="text-xs font-bold text-[#1C1917]">
                 شكل وإطار الصورة
@@ -2284,27 +2581,20 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
 
       {/* Selected Element Smooth Resize, Lock & Style Bar */}
       {selectedElement && (
-        <div className="fixed right-3 bottom-3 left-3 z-40 mx-auto flex max-w-4xl flex-col gap-2 rounded-2xl border border-stone-200 bg-white/95 px-3 py-2.5 shadow-lg backdrop-blur-md">
+        <div className="fixed inset-x-2 bottom-3 z-40 mx-auto box-border flex w-auto max-w-[min(56rem,calc(100%-16px))] flex-col gap-2 overflow-x-hidden rounded-2xl border border-stone-200 bg-white/95 px-3 py-2.5 shadow-lg backdrop-blur-md sm:inset-x-3">
           {selectedElement.locked ? (
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-semibold text-[#B45309]">
-                <Lock className="h-4 w-4" />
-                <span>هذا العنصر مقفول ومثبت لحمايته من التحريك</span>
-              </div>
-              <button
-                type="button"
-                onClick={() =>
-                  updateElement(selectedElement.id, { locked: false }, true)
-                }
-                className="flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#B45309] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#92400E]"
-              >
-                <Unlock className="h-3.5 w-3.5" />
-                <span>فك القفل</span>
-              </button>
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-black">
+                هذا العنصر مقفل ومثبت بالكامل — انقر على زر «مقفل» الخاص بالعنصر
+                لإلغاء القفل.
+              </span>
+              <span className="rounded-md border border-black bg-black px-3 py-1 text-xs font-bold text-white">
+                مقفل
+              </span>
             </div>
           ) : (
             <>
-              <div className="flex items-center gap-2">
+              <div className="flex min-w-0 items-center gap-2">
                 <span className="shrink-0 text-xs font-bold text-[#1E3A8A]">
                   الحجم
                 </span>
@@ -2349,7 +2639,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                     patchActiveElements(latestElementsRef.current, true);
                   }}
                   aria-label="شريط تغيير الحجم بسلاسة"
-                  className="h-2 flex-1 cursor-pointer accent-[#1E3A8A]"
+                  className="h-2 min-w-0 flex-1 cursor-pointer accent-[#1E3A8A]"
                 />
 
                 <button
@@ -2435,19 +2725,10 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => {
-                      setEditingTextId(null);
-                      setActivePopover(null);
-                      updateElement(
-                        selectedElement.id,
-                        { locked: true },
-                        true
-                      );
-                    }}
+                    onClick={() => toggleElementLock(selectedElement.id)}
                     title="قفل العنصر"
-                    className="flex h-9 items-center gap-1 rounded-xl border border-amber-300 bg-amber-50 px-2.5 text-xs font-semibold text-[#B45309] hover:bg-amber-100"
+                    className="flex h-9 items-center justify-center rounded-xl border border-black bg-white px-3 text-xs font-bold text-black hover:bg-neutral-100"
                   >
-                    <Lock className="h-3.5 w-3.5" />
                     <span>قفل</span>
                   </button>
                   <button
@@ -2489,6 +2770,8 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
       {showImageModal && (
         <ImageModal
           projectTitle={activePage.title}
+          existingSlideCount={slides.length}
+          initialMode={imageModalInitialMode}
           onClose={() => setShowImageModal(false)}
           onAddSlides={handleAddSlides}
           onAddOverlayImage={handleAddOverlayImage}

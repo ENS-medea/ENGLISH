@@ -15,6 +15,7 @@ import {
   FIREBASE_CONFIG,
   FIRESTORE_COLLECTION,
   FIRESTORE_DOC_ID,
+  FIRESTORE_SIGNAL_DOC_ID,
   PRESENTER_PASSCODE,
   isFirebaseConfigured,
 } from '../config/firebaseConfig';
@@ -22,8 +23,14 @@ import {
   AuthSession,
   CanvasPage,
   CanvasState,
+  LiveSignalState,
   SyncTransportMode,
 } from '../types/presentation';
+import {
+  loadStateFromIndexedDB,
+  prefetchAllProjectMedia,
+  saveStateToIndexedDB,
+} from './mediaCacheService';
 
 export const DESIGN_WIDTH = 1280;
 export const SCREEN_HEIGHT = 720;
@@ -119,7 +126,7 @@ function normalizeState(raw?: Partial<CanvasState> | null): CanvasState {
                   id: s.id || `slide_${idx}_${sIdx}`,
                   imageUrl: s.imageUrl,
                   selected: s.selected !== false,
-                  fit: (s.fit === 'contain' ? 'contain' : 'cover') as
+                  fit: (s.fit === 'cover' ? 'cover' : 'contain') as
                     | 'cover'
                     | 'contain',
                   elements: Array.isArray(s.elements) ? s.elements : [],
@@ -173,6 +180,64 @@ function normalizeState(raw?: Partial<CanvasState> | null): CanvasState {
   };
 }
 
+function applySignalToState(
+  baseState: CanvasState,
+  signal: Partial<LiveSignalState>
+): CanvasState {
+  const nextPageIndex =
+    typeof signal.currentPageIndex === 'number' &&
+    Number.isFinite(signal.currentPageIndex)
+      ? Math.max(0, Math.min(baseState.pages.length - 1, signal.currentPageIndex))
+      : baseState.currentPageIndex;
+
+  const slideIndices = signal.slideIndices ?? {};
+  const nextPages = baseState.pages.map((page) => {
+    const requestedIdx = slideIndices[page.id];
+    if (typeof requestedIdx !== 'number' || !Number.isFinite(requestedIdx)) {
+      return page;
+    }
+    const clampedSlide =
+      page.slides.length > 0
+        ? Math.max(0, Math.min(page.slides.length - 1, requestedIdx))
+        : 0;
+    if (clampedSlide === page.currentSlideIndex) return page;
+    return {
+      ...page,
+      currentSlideIndex: clampedSlide,
+    };
+  });
+
+  return {
+    ...baseState,
+    pages: nextPages,
+    currentPageIndex: nextPageIndex,
+    viewport: signal.viewport
+      ? { ...baseState.viewport, ...signal.viewport }
+      : baseState.viewport,
+    laser: signal.laser
+      ? { ...baseState.laser, ...signal.laser }
+      : baseState.laser,
+    updatedAt:
+      typeof signal.updatedAt === 'number'
+        ? Math.max(baseState.updatedAt, signal.updatedAt)
+        : Date.now(),
+  };
+}
+
+function buildSignalFromState(state: CanvasState): LiveSignalState {
+  const slideIndices: Record<string, number> = {};
+  state.pages.forEach((p) => {
+    slideIndices[p.id] = p.currentSlideIndex ?? 0;
+  });
+  return {
+    currentPageIndex: state.currentPageIndex,
+    slideIndices,
+    viewport: state.viewport,
+    laser: state.laser,
+    updatedAt: state.updatedAt,
+  };
+}
+
 function readLocalState(): CanvasState {
   try {
     const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
@@ -187,8 +252,9 @@ function writeLocalState(state: CanvasState): void {
   try {
     localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(state));
   } catch {
-    // Ignore storage quota issues
+    // Ignore localStorage 5MB limit — full state is persisted in IndexedDB
   }
+  void saveStateToIndexedDB(state);
 }
 
 export interface SyncSubscriptionOptions {
@@ -211,8 +277,11 @@ class CanvasSyncService {
   private firestoreActive = false;
   private reconnectTimer: number | null = null;
   private firestoreWriteTimer: number | null = null;
+  private firestoreSignalTimer: number | null = null;
   private wsThrottleTimer: number | null = null;
+  private wsSignalThrottleTimer: number | null = null;
   private lastLocalPatchAt = 0;
+  private lastSignalAt = 0;
   private initialized = false;
   private sessionToken: string | null = null;
 
@@ -250,10 +319,17 @@ class CanvasSyncService {
     };
   }
 
-  private notifyState(nextState: CanvasState, persistLocal = true): void {
+  private notifyState(
+    nextState: CanvasState,
+    persistLocal = true,
+    prefetchMedia = true
+  ): void {
     this.latestState = nextState;
     if (persistLocal) {
       writeLocalState(nextState);
+    }
+    if (prefetchMedia) {
+      prefetchAllProjectMedia(nextState);
     }
     this.stateListeners.forEach((cb) => cb(nextState));
   }
@@ -268,11 +344,40 @@ class CanvasSyncService {
     if (this.initialized) return;
     this.initialized = true;
 
+    // Immediately warm media cache from existing local state
+    prefetchAllProjectMedia(this.latestState);
+
+    // Hydrate full deck from IndexedDB (supports large multi-image projects offline)
+    void loadStateFromIndexedDB().then((idbRaw) => {
+      if (!idbRaw || !Array.isArray(idbRaw.pages)) return;
+      const idbState = normalizeState(idbRaw);
+      if (idbState.updatedAt > this.latestState.updatedAt || this.latestState.pages[0]?.slides.length === 0) {
+        this.notifyState(idbState, false, true);
+      }
+    });
+
     if (typeof BroadcastChannel !== 'undefined') {
       this.broadcastChannel = new BroadcastChannel(BROADCAST_CHANNEL_NAME);
-      this.broadcastChannel.onmessage = (event: MessageEvent<CanvasState>) => {
-        if (event.data && Array.isArray(event.data.pages)) {
-          this.notifyState(normalizeState(event.data));
+      this.broadcastChannel.onmessage = (
+        event: MessageEvent<
+          | CanvasState
+          | { type: 'signal'; payload: LiveSignalState }
+          | { type: 'state'; payload: CanvasState }
+        >
+      ) => {
+        const data = event.data;
+        if (!data) return;
+        if ('type' in data && data.type === 'signal' && data.payload) {
+          this.notifyState(
+            applySignalToState(this.latestState, data.payload),
+            true,
+            false
+          );
+          return;
+        }
+        const rawState = 'type' in data && data.type === 'state' ? data.payload : (data as CanvasState);
+        if (rawState && Array.isArray(rawState.pages)) {
+          this.notifyState(normalizeState(rawState));
         }
       };
     }
@@ -301,6 +406,7 @@ class CanvasSyncService {
     try {
       const { db } = ensureFirebaseInitialized();
       const docRef = doc(db, FIRESTORE_COLLECTION, FIRESTORE_DOC_ID);
+      const signalRef = doc(db, FIRESTORE_COLLECTION, FIRESTORE_SIGNAL_DOC_ID);
 
       onSnapshot(
         docRef,
@@ -318,7 +424,15 @@ class CanvasSyncService {
               return;
             }
             if (Array.isArray(value.pages)) {
-              this.notifyState(normalizeState(value));
+              let merged = normalizeState(value);
+              // Keep newer local/live signal position if signal doc is fresher
+              if (this.lastSignalAt > merged.updatedAt) {
+                merged = applySignalToState(
+                  merged,
+                  buildSignalFromState(this.latestState)
+                );
+              }
+              this.notifyState(merged);
             }
           }
         },
@@ -326,6 +440,25 @@ class CanvasSyncService {
           this.firestoreActive = false;
         }
       );
+
+      onSnapshot(signalRef, (snapshot) => {
+        this.firestoreActive = true;
+        this.notifyTransport('firebase', true);
+        if (snapshot.metadata.hasPendingWrites) return;
+        if (!snapshot.exists()) return;
+        const sig = snapshot.data() as Partial<LiveSignalState>;
+        if (
+          typeof sig.updatedAt === 'number' &&
+          sig.updatedAt <= this.lastSignalAt &&
+          Date.now() - this.lastLocalPatchAt < 900
+        ) {
+          return;
+        }
+        if (typeof sig.updatedAt === 'number') {
+          this.lastSignalAt = sig.updatedAt;
+        }
+        this.notifyState(applySignalToState(this.latestState, sig), true, false);
+      });
     } catch {
       this.firestoreActive = false;
     }
@@ -350,10 +483,21 @@ class CanvasSyncService {
         try {
           const msg = JSON.parse(event.data) as {
             type: string;
-            payload?: Partial<CanvasState>;
+            payload?: Partial<CanvasState> | Partial<LiveSignalState>;
           };
           if (msg.type === 'state:sync' && msg.payload) {
-            this.notifyState(normalizeState(msg.payload));
+            this.notifyState(
+              normalizeState(msg.payload as Partial<CanvasState>)
+            );
+          } else if (msg.type === 'signal:sync' && msg.payload) {
+            this.notifyState(
+              applySignalToState(
+                this.latestState,
+                msg.payload as Partial<LiveSignalState>
+              ),
+              true,
+              false
+            );
           }
         } catch {
           // Ignore invalid payloads
@@ -418,6 +562,23 @@ class CanvasSyncService {
     }
   }
 
+  private flushFirestoreSignal(signal: LiveSignalState): void {
+    if (!isFirebaseConfigured()) return;
+    try {
+      const { db } = ensureFirebaseInitialized();
+      const signalRef = doc(db, FIRESTORE_COLLECTION, FIRESTORE_SIGNAL_DOC_ID);
+      void setDoc(signalRef, stripUndefined(signal))
+        .then(() => {
+          this.notifyTransport('firebase', true);
+        })
+        .catch(() => {
+          // Ignore
+        });
+    } catch {
+      // Ignore
+    }
+  }
+
   private sendWs(state: CanvasState): void {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(
@@ -427,6 +588,91 @@ class CanvasSyncService {
           payload: state,
         })
       );
+    }
+  }
+
+  private sendWsSignal(signal: LiveSignalState): void {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(
+        JSON.stringify({
+          type: 'signal:update',
+          token: this.sessionToken,
+          payload: signal,
+        })
+      );
+    }
+  }
+
+  /**
+   * Sends ONLY a tiny ~150-byte signal (active project, active slide number,
+   * scroll ratio, or laser coords) without re-sending any images or page payloads.
+   */
+  public patchSignal(
+    partial: Partial<Omit<LiveSignalState, 'updatedAt'>>,
+    immediateCloudSync = true
+  ): void {
+    const now = Date.now();
+    const mergedSignal: LiveSignalState = {
+      ...buildSignalFromState(this.latestState),
+      ...partial,
+      slideIndices: {
+        ...buildSignalFromState(this.latestState).slideIndices,
+        ...(partial.slideIndices ?? {}),
+      },
+      viewport: {
+        ...this.latestState.viewport,
+        ...(partial.viewport ?? {}),
+      },
+      laser: {
+        ...this.latestState.laser,
+        ...(partial.laser ?? {}),
+      },
+      updatedAt: now,
+    };
+
+    const nextState = applySignalToState(this.latestState, mergedSignal);
+    this.lastLocalPatchAt = now;
+    this.lastSignalAt = now;
+    this.notifyState(nextState, immediateCloudSync, false);
+
+    if (immediateCloudSync) {
+      if (this.broadcastChannel) {
+        this.broadcastChannel.postMessage({
+          type: 'signal',
+          payload: mergedSignal,
+        });
+      }
+      if (this.wsSignalThrottleTimer) {
+        window.clearTimeout(this.wsSignalThrottleTimer);
+        this.wsSignalThrottleTimer = null;
+      }
+      this.sendWsSignal(mergedSignal);
+    } else if (!this.wsSignalThrottleTimer) {
+      this.wsSignalThrottleTimer = window.setTimeout(() => {
+        this.wsSignalThrottleTimer = null;
+        const latestSig = buildSignalFromState(this.latestState);
+        if (this.broadcastChannel) {
+          this.broadcastChannel.postMessage({
+            type: 'signal',
+            payload: latestSig,
+          });
+        }
+        this.sendWsSignal(latestSig);
+      }, 24);
+    }
+
+    if (isFirebaseConfigured()) {
+      if (this.firestoreSignalTimer) {
+        window.clearTimeout(this.firestoreSignalTimer);
+        this.firestoreSignalTimer = null;
+      }
+      if (immediateCloudSync) {
+        this.flushFirestoreSignal(mergedSignal);
+      } else {
+        this.firestoreSignalTimer = window.setTimeout(() => {
+          this.flushFirestoreSignal(buildSignalFromState(this.latestState));
+        }, 90);
+      }
     }
   }
 
@@ -458,11 +704,11 @@ class CanvasSyncService {
     };
 
     this.lastLocalPatchAt = Date.now();
-    this.notifyState(nextState, immediateCloudSync);
+    this.notifyState(nextState, immediateCloudSync, true);
 
     if (immediateCloudSync) {
       if (this.broadcastChannel) {
-        this.broadcastChannel.postMessage(nextState);
+        this.broadcastChannel.postMessage({ type: 'state', payload: nextState });
       }
       if (this.wsThrottleTimer) {
         window.clearTimeout(this.wsThrottleTimer);
@@ -473,7 +719,10 @@ class CanvasSyncService {
       this.wsThrottleTimer = window.setTimeout(() => {
         this.wsThrottleTimer = null;
         if (this.broadcastChannel) {
-          this.broadcastChannel.postMessage(this.latestState);
+          this.broadcastChannel.postMessage({
+            type: 'state',
+            payload: this.latestState,
+          });
         }
         this.sendWs(this.latestState);
       }, 28);

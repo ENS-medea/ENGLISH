@@ -19,7 +19,6 @@ import {
   ImageOff,
   Layers,
   Lightbulb,
-  Lock,
   Microscope,
   ShieldCheck,
   Sparkles,
@@ -28,6 +27,7 @@ import {
   TrendingUp,
   Zap,
 } from 'lucide-react';
+import { useCachedImageSrc } from '../services/mediaCacheService';
 import { CanvasElement } from '../types/presentation';
 
 export const AVAILABLE_ICONS: {
@@ -78,6 +78,7 @@ interface CanvasElementRendererProps {
     e: React.PointerEvent,
     handle: ResizeHandleType
   ) => void;
+  onToggleLock?: () => void;
 }
 
 export const CanvasElementRenderer: React.FC<CanvasElementRendererProps> = ({
@@ -92,8 +93,12 @@ export const CanvasElementRenderer: React.FC<CanvasElementRendererProps> = ({
   onTextChange,
   onTextBlur,
   onResizePointerDown,
+  onToggleLock,
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
+  const cachedImageUrl = useCachedImageSrc(
+    element.type === 'image' ? element.imageUrl : undefined
+  );
 
   useEffect(() => {
     setImgFailed(false);
@@ -220,7 +225,7 @@ export const CanvasElementRenderer: React.FC<CanvasElementRendererProps> = ({
             ) : (
               <p
                 dir="rtl"
-                className="w-full whitespace-pre-wrap break-words leading-relaxed"
+                className="w-full max-w-full whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed"
                 style={{
                   color: element.color || '#1C1917',
                   fontSize: element.fontSize || 24,
@@ -294,7 +299,7 @@ export const CanvasElementRenderer: React.FC<CanvasElementRendererProps> = ({
         }}
       >
         <p
-          className="w-full whitespace-pre-wrap break-words leading-snug"
+          className="w-full max-w-full whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-snug"
           style={{
             color: element.color || '#1C1917',
             fontSize: element.fontSize || 42,
@@ -340,9 +345,9 @@ export const CanvasElementRenderer: React.FC<CanvasElementRendererProps> = ({
           ...clipStyle,
         }}
       >
-        {!imgFailed && element.imageUrl ? (
+        {!imgFailed && (cachedImageUrl || element.imageUrl) ? (
           <img
-            src={element.imageUrl}
+            src={cachedImageUrl || element.imageUrl}
             alt={element.text || 'صورة العرض'}
             referrerPolicy="no-referrer"
             draggable={false}
@@ -350,7 +355,7 @@ export const CanvasElementRenderer: React.FC<CanvasElementRendererProps> = ({
             className={`h-full w-full select-none ${
               shape === 'frame' ? 'rounded-lg' : ''
             } ${
-              element.imageFit === 'contain' ? 'object-contain' : 'object-cover'
+              element.imageFit === 'cover' ? 'object-cover' : 'object-contain'
             }`}
           />
         ) : (
@@ -405,14 +410,14 @@ export const CanvasElementRenderer: React.FC<CanvasElementRendererProps> = ({
             }
       }
       onPointerDown={onPointerDown}
-      onDoubleClick={onDoubleClick}
+      onDoubleClick={element.locked ? undefined : onDoubleClick}
       style={{
         maxWidth: 'calc(100% - 16px)',
         zIndex: element.zIndex,
         outline:
           isSelected && isAuthenticated
             ? `${outlineWidth}px ${element.locked ? 'dashed' : 'solid'} ${
-                element.locked ? '#B45309' : '#1E3A8A'
+                element.locked ? '#000000' : '#1E3A8A'
               }`
             : undefined,
         outlineOffset:
@@ -431,14 +436,30 @@ export const CanvasElementRenderer: React.FC<CanvasElementRendererProps> = ({
       {element.type === 'shape' && renderShape()}
       {element.type === 'image' && renderImage()}
 
-      {isSelected && isAuthenticated && element.locked && (
-        <div
-          style={{ transform: `scale(${inverseHandleScale})` }}
-          title="عنصر مقفول"
-          className="absolute -top-3 -right-3 z-20 flex h-6 w-6 items-center justify-center rounded-full border-2 border-[#B45309] bg-amber-50 text-[#B45309] shadow-sm"
+      {/* Minimal Black & White Element Lock Button (strictly visible in Edit Mode only) */}
+      {isAuthenticated && (isSelected || element.locked) && (
+        <button
+          type="button"
+          onPointerDown={(e) => {
+            e.stopPropagation();
+          }}
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleLock?.();
+          }}
+          style={{
+            transform: `scale(${inverseHandleScale})`,
+            transformOrigin: 'bottom right',
+          }}
+          aria-label={element.locked ? 'إلغاء قفل العنصر' : 'قفل العنصر'}
+          className={`absolute -top-9 right-0 z-30 flex min-h-[26px] items-center justify-center rounded-md border border-black px-2.5 py-0.5 text-[11px] font-bold tracking-normal whitespace-nowrap shadow-xs transition-colors ${
+            element.locked
+              ? 'bg-black text-white hover:bg-neutral-800'
+              : 'bg-white text-black hover:bg-neutral-100'
+          }`}
         >
-          <Lock className="h-3.5 w-3.5" />
-        </div>
+          {element.locked ? 'مقفل' : 'قفل'}
+        </button>
       )}
 
       {isSelected && isAuthenticated && !isEditingText && !element.locked && (

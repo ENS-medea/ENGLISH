@@ -25,6 +25,7 @@ export const FIREBASE_CONFIG = {
  */
 export const FIRESTORE_COLLECTION = "presentation";
 export const FIRESTORE_DOC_ID = "liveCanvas";
+export const FIRESTORE_SIGNAL_DOC_ID = "liveSignal";
 
 /**
  * ImgBB upload endpoint and API key.

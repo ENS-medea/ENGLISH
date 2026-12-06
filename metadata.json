@@ -1,7 +1,9 @@
 {
   "name": "Academic Research Presentation & Live Remote",
   "description": "Single-URL academic research presentation for Data Show projectors with real-time authenticated mobile remote controller, scroll sync, virtual laser pointer, and private presenter notes.",
-  "requestFramePermissions": [],
+  "requestFramePermissions": [
+    "camera"
+  ],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
   ]

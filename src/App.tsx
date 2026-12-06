@@ -8,6 +8,7 @@ import {
 import {
   AuthSession,
   CanvasState,
+  LiveSignalState,
   SyncTransportMode,
 } from './types/presentation';
 
@@ -61,6 +62,16 @@ export default function App() {
     []
   );
 
+  const handlePatchSignal = useCallback(
+    (
+      partial: Partial<Omit<LiveSignalState, 'updatedAt'>>,
+      immediateCloudSync = true
+    ) => {
+      presentationSync.patchSignal(partial, immediateCloudSync);
+    },
+    []
+  );
+
   const handleOpenLogin = useCallback(() => {
     setShowLogin(true);
     if (typeof window !== 'undefined') {
@@ -107,6 +118,7 @@ export default function App() {
       transportMode={transportMode}
       connected={connected}
       onPatchState={handlePatchState}
+      onPatchSignal={handlePatchSignal}
       onOpenLogin={handleOpenLogin}
       onSignOut={handleSignOut}
     />

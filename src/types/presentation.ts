@@ -112,6 +112,14 @@ export interface CanvasState {
   updatedAt: number;
 }
 
+export interface LiveSignalState {
+  currentPageIndex: number;
+  slideIndices: Record<string, number>;
+  viewport: ViewportSyncState;
+  laser: LaserState;
+  updatedAt: number;
+}
+
 export interface AuthSession {
   authenticated: boolean;
   provider: 'firebase' | 'preview';

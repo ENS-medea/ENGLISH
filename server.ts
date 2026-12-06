@@ -221,7 +221,7 @@ function sanitizeSlide(raw: unknown, idx: number): ProjectSlide | null {
     id: typeof s.id === 'string' && s.id ? s.id.slice(0, 64) : `slide_${idx}`,
     imageUrl: s.imageUrl.slice(0, 300000),
     selected: s.selected !== false,
-    fit: s.fit === 'contain' ? 'contain' : 'cover',
+    fit: s.fit === 'cover' ? 'cover' : 'contain',
     elements,
   };
 }
@@ -251,7 +251,7 @@ function sanitizePage(raw: unknown, idx: number): CanvasPage | null {
     : [];
   const slides = Array.isArray(p.slides)
     ? p.slides
-        .slice(0, 50)
+        .slice(0, 120)
         .map((s, sIdx) => sanitizeSlide(s, sIdx))
         .filter((item): item is ProjectSlide => item !== null)
     : [];
@@ -468,6 +468,21 @@ async function startServer() {
     });
   };
 
+  const broadcastSignal = (
+    signal: Record<string, unknown>,
+    exclude?: WebSocket
+  ) => {
+    const message = JSON.stringify({
+      type: 'signal:sync',
+      payload: signal,
+    });
+    wss.clients.forEach((client) => {
+      if (client !== exclude && client.readyState === WebSocket.OPEN) {
+        client.send(message);
+      }
+    });
+  };
+
   wss.on('connection', (ws) => {
     ws.send(
       JSON.stringify({
@@ -481,7 +496,7 @@ async function startServer() {
         const parsed = JSON.parse(raw.toString()) as {
           type?: string;
           token?: string;
-          payload?: Partial<CanvasState>;
+          payload?: Record<string, unknown>;
         };
 
         if (parsed.type === 'state:update' && parsed.payload) {
@@ -494,8 +509,82 @@ async function startServer() {
             );
             return;
           }
-          serverCanvasState = sanitizeState(parsed.payload);
+          serverCanvasState = sanitizeState(
+            parsed.payload as Partial<CanvasState>
+          );
           broadcastState(ws);
+        } else if (parsed.type === 'signal:update' && parsed.payload) {
+          if (!parsed.token || !activeTokens.has(parsed.token)) {
+            return;
+          }
+          const sig = parsed.payload as {
+            currentPageIndex?: number;
+            slideIndices?: Record<string, number>;
+            viewport?: { scrollRatio?: number; syncActive?: boolean };
+            laser?: { active?: boolean; x?: number; y?: number };
+            updatedAt?: number;
+          };
+
+          if (
+            typeof sig.currentPageIndex === 'number' &&
+            Number.isFinite(sig.currentPageIndex)
+          ) {
+            serverCanvasState.currentPageIndex = Math.max(
+              0,
+              Math.min(
+                serverCanvasState.pages.length - 1,
+                Math.round(sig.currentPageIndex)
+              )
+            );
+          }
+          if (sig.slideIndices && typeof sig.slideIndices === 'object') {
+            serverCanvasState.pages = serverCanvasState.pages.map((p) => {
+              const reqIdx = sig.slideIndices?.[p.id];
+              if (typeof reqIdx !== 'number' || !Number.isFinite(reqIdx)) {
+                return p;
+              }
+              return {
+                ...p,
+                currentSlideIndex:
+                  p.slides.length > 0
+                    ? Math.max(
+                        0,
+                        Math.min(p.slides.length - 1, Math.round(reqIdx))
+                      )
+                    : 0,
+              };
+            });
+          }
+          if (sig.viewport) {
+            serverCanvasState.viewport = {
+              scrollRatio:
+                typeof sig.viewport.scrollRatio === 'number'
+                  ? Math.max(0, Math.min(1, sig.viewport.scrollRatio))
+                  : serverCanvasState.viewport.scrollRatio,
+              syncActive:
+                typeof sig.viewport.syncActive === 'boolean'
+                  ? sig.viewport.syncActive
+                  : serverCanvasState.viewport.syncActive,
+            };
+          }
+          if (sig.laser) {
+            serverCanvasState.laser = {
+              active:
+                typeof sig.laser.active === 'boolean'
+                  ? sig.laser.active
+                  : serverCanvasState.laser.active,
+              x:
+                typeof sig.laser.x === 'number'
+                  ? Math.max(0, Math.min(100, sig.laser.x))
+                  : serverCanvasState.laser.x,
+              y:
+                typeof sig.laser.y === 'number'
+                  ? Math.max(0, Math.min(2600, sig.laser.y))
+                  : serverCanvasState.laser.y,
+            };
+          }
+          serverCanvasState.updatedAt = Date.now();
+          broadcastSignal(parsed.payload, ws);
         }
       } catch {
         // Ignore malformed frames
