@@ -399,7 +399,7 @@ export const ImageModal: React.FC<ImageModalProps> = ({
                           <img
                             src={item.previewUrl}
                             alt={`صورة رقم ${assignedNumber}`}
-                            className="h-11 w-14 shrink-0 rounded-md object-cover"
+                            className="h-11 w-14 shrink-0 rounded-md bg-white object-contain"
                           />
 
                           <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-stone-700">

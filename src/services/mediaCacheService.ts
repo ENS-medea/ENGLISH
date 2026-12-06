@@ -6,8 +6,6 @@ const DB_VERSION = 1;
 const STORE_MEDIA = 'mediaBlobs';
 const STORE_STATE = 'appState';
 const STATE_KEY = 'latestCanvasState';
-const MAX_DISPLAY_DIMENSION = 1920;
-const MAX_DIRECT_BLOB_BYTES = 850 * 1024;
 
 interface CachedMediaRecord {
   url: string;
@@ -155,66 +153,6 @@ export async function loadStateFromIndexedDB(): Promise<Partial<CanvasState> | n
   }
 }
 
-/**
- * Proportionally scales down oversized images to <= 1920px max dimension
- * before caching in IndexedDB, keeping full image dimensions intact (zero cropping).
- */
-async function optimizeBlobForLocalCache(blob: Blob): Promise<Blob> {
-  if (blob.type === 'image/svg+xml' || blob.type === 'image/gif') {
-    return blob;
-  }
-
-  let objectUrl = '';
-  try {
-    objectUrl = URL.createObjectURL(blob);
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('decode failed'));
-      el.src = objectUrl;
-    });
-
-    const maxSide = Math.max(img.naturalWidth, img.naturalHeight);
-    if (
-      maxSide <= MAX_DISPLAY_DIMENSION &&
-      blob.size <= MAX_DIRECT_BLOB_BYTES
-    ) {
-      return blob;
-    }
-
-    const scale = Math.min(1, MAX_DISPLAY_DIMENSION / Math.max(1, maxSide));
-    const targetW = Math.max(1, Math.round(img.naturalWidth * scale));
-    const targetH = Math.max(1, Math.round(img.naturalHeight * scale));
-
-    const canvas = document.createElement('canvas');
-    canvas.width = targetW;
-    canvas.height = targetH;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return blob;
-    ctx.drawImage(img, 0, 0, targetW, targetH);
-
-    const preferType =
-      blob.type === 'image/png' ? 'image/webp' : 'image/jpeg';
-    const encoded = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob(resolve, preferType, 0.85)
-    );
-    if (encoded && encoded.size > 0 && encoded.size < blob.size) {
-      return encoded;
-    }
-    return blob;
-  } catch {
-    return blob;
-  } finally {
-    if (objectUrl) {
-      try {
-        URL.revokeObjectURL(objectUrl);
-      } catch {
-        // Ignore
-      }
-    }
-  }
-}
-
 function predecodeImageUrl(src: string): void {
   if (typeof Image === 'undefined' || !src) return;
   const img = new Image();
@@ -248,7 +186,7 @@ export async function cacheMediaUrl(originalUrl: string): Promise<string> {
 
   const job = (async () => {
     try {
-      // 1. Check IndexedDB first (zero network)
+      // 1. Check IndexedDB first (zero network, full original quality)
       const existing = await idbGetMedia(originalUrl);
       if (existing && existing.blob && existing.blob.size > 0) {
         const localUrl = URL.createObjectURL(existing.blob);
@@ -258,7 +196,7 @@ export async function cacheMediaUrl(originalUrl: string): Promise<string> {
         return localUrl;
       }
 
-      // 2. Fetch from network / data URL
+      // 2. Fetch full original image blob without compression or resizing
       const response = await fetch(originalUrl, {
         mode: originalUrl.startsWith('data:') ? 'same-origin' : 'cors',
       });
@@ -266,15 +204,14 @@ export async function cacheMediaUrl(originalUrl: string): Promise<string> {
         throw new Error(`HTTP ${response.status}`);
       }
       const rawBlob = await response.blob();
-      const optimizedBlob = await optimizeBlobForLocalCache(rawBlob);
 
       await idbPutMedia({
         url: originalUrl,
-        blob: optimizedBlob,
+        blob: rawBlob,
         updatedAt: Date.now(),
       });
 
-      const localUrl = URL.createObjectURL(optimizedBlob);
+      const localUrl = URL.createObjectURL(rawBlob);
       memoryUrlMap.set(originalUrl, localUrl);
       predecodeImageUrl(localUrl);
       notifyMediaListeners();
@@ -293,8 +230,8 @@ export async function cacheMediaUrl(originalUrl: string): Promise<string> {
 }
 
 /**
- * Automatically downloads, optimizes (<= 1920px), and caches all project slides
- * and overlay images into IndexedDB so slide transitions are instantaneous.
+ * Automatically downloads and caches all project slides and overlay images
+ * at 100% original resolution into IndexedDB for instant offline/weak-net switching.
  */
 export function prefetchAllProjectMedia(state: CanvasState): void {
   if (typeof window === 'undefined') return;

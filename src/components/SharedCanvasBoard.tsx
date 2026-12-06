@@ -13,6 +13,7 @@ import {
   Crosshair,
   Edit3,
   FileText,
+  FolderKanban,
   FolderPlus,
   Hand,
   ImagePlus,
@@ -60,7 +61,10 @@ import {
   CanvasElementRenderer,
   ResizeHandleType,
 } from './CanvasElementRenderer';
-import { HandGestureController } from './HandGestureController';
+import {
+  GestureStatusBanner,
+  HandGestureController,
+} from './HandGestureController';
 import { ImageModal } from './ImageModal';
 
 interface SharedCanvasBoardProps {
@@ -216,6 +220,8 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
     'slides' | 'overlay'
   >('slides');
   const [showCameraGesture, setShowCameraGesture] = useState(false);
+  const [gestureBanner, setGestureBanner] =
+    useState<GestureStatusBanner | null>(null);
   const [cameraStreamPromise, setCameraStreamPromise] =
     useState<Promise<MediaStream> | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -224,6 +230,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
     if (showCameraGesture) {
       setShowCameraGesture(false);
       setCameraStreamPromise(null);
+      setGestureBanner(null);
       return;
     }
 
@@ -572,7 +579,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
     }
   };
 
-  const switchToProject = (index: number) => {
+  const switchToProject = (index: number, scrollToTop = true) => {
     const clamped = Math.max(0, Math.min(pages.length - 1, index));
     onPatchSignal(
       {
@@ -585,7 +592,7 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
     setEditingTextId(null);
     setShowWordEditor(false);
     setActivePopover(null);
-    if (viewportRef.current) {
+    if (scrollToTop && viewportRef.current) {
       viewportRef.current.scrollTo({ top: 0, behavior: 'smooth' });
     }
   };
@@ -1982,6 +1989,31 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
               )}
             </div>
           </div>
+
+          {/* Live Manager Gesture / Project-Switch Status Indicator */}
+          {showCameraGesture && gestureBanner && (
+            <div
+              role="status"
+              className={`box-border flex w-full max-w-full min-w-0 items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors ${
+                gestureBanner.mode === 'project_select' ||
+                gestureBanner.stage === 'project_waiting'
+                  ? 'border-amber-300 bg-amber-50 text-amber-900'
+                  : gestureBanner.stage === 'project_switched'
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                    : gestureBanner.stage === 'warning'
+                      ? 'border-red-300 bg-red-50 text-red-800'
+                      : 'border-[#1E3A8A]/25 bg-[#1E3A8A]/[0.05] text-[#1E3A8A]'
+              }`}
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                <FolderKanban className="h-4 w-4 shrink-0" />
+                <span className="break-words">{gestureBanner.message}</span>
+              </div>
+              <span className="shrink-0 rounded-md bg-white/80 px-2 py-0.5 text-[11px] font-semibold tabular-nums">
+                {activePage.title} ({safePageIndex + 1}/{pages.length})
+              </span>
+            </div>
+          )}
         </div>
       </div>
 
@@ -2033,11 +2065,17 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
               <HandGestureController
                 totalSlides={slides.length}
                 currentSlideNumber={slides.length > 0 ? safeSlideIndex + 1 : 0}
+                totalProjects={pages.length}
+                currentProjectNumber={safePageIndex + 1}
+                currentProjectTitle={activePage.title}
                 initialStreamPromise={cameraStreamPromise}
                 onSelectSlideNumber={(num) => goToSlide(num - 1)}
+                onSelectProjectNumber={(num) => switchToProject(num - 1, false)}
+                onStatusBannerChange={setGestureBanner}
                 onClose={() => {
                   setShowCameraGesture(false);
                   setCameraStreamPromise(null);
+                  setGestureBanner(null);
                 }}
               />
             </div>

@@ -25,7 +25,7 @@ function fileToBase64(file: Blob): Promise<string> {
   });
 }
 
-async function compressImageToDataUrl(
+async function compressFallbackDataUrl(
   file: File,
   maxDim: number,
   quality: number
@@ -60,24 +60,6 @@ async function compressImageToDataUrl(
   return canvas.toDataURL('image/jpeg', quality);
 }
 
-async function prepareImageBase64ForImgBB(file: File): Promise<string> {
-  if (
-    file.type === 'image/gif' ||
-    file.type === 'image/svg+xml' ||
-    file.size < 900 * 1024
-  ) {
-    return fileToBase64(file);
-  }
-
-  try {
-    const compressedUrl = await compressImageToDataUrl(file, 1920, 0.88);
-    const comma = compressedUrl.indexOf(',');
-    return comma >= 0 ? compressedUrl.slice(comma + 1) : compressedUrl;
-  } catch {
-    return fileToBase64(file);
-  }
-}
-
 function sanitizeUploadName(rawName: string): string {
   const cleaned = rawName
     .replace(/\.[^.]+$/, '')
@@ -87,12 +69,10 @@ function sanitizeUploadName(rawName: string): string {
 }
 
 /**
- * Uploads an image file to https://api.imgbb.com/1/upload when IMGBB_API_KEY
- * is configured (client-side or server-side). If no ImgBB API key has been
- * added yet, compresses the image cleanly so it can still be synced via Firebase.
+ * Uploads the original uncompressed image file directly to ImgBB
+ * and saves the full direct `data.url` (never `thumb` or `medium`).
  */
 export async function uploadImageToImgBB(file: File): Promise<ImgBBUploadResult> {
-  const base64Image = await prepareImageBase64ForImgBB(file);
   const safeName = sanitizeUploadName(file.name);
 
   if (isImgbbConfigured()) {
@@ -100,7 +80,7 @@ export async function uploadImageToImgBB(file: File): Promise<ImgBBUploadResult>
     const uploadEndpoint = `${IMGBB_UPLOAD_URL}?key=${encodeURIComponent(apiKey)}`;
 
     const formData = new FormData();
-    formData.append('image', base64Image);
+    formData.append('image', file);
     formData.append('name', safeName);
 
     const response = await fetch(uploadEndpoint, {
@@ -128,13 +108,14 @@ export async function uploadImageToImgBB(file: File): Promise<ImgBBUploadResult>
       );
     }
 
-    const hostedUrl = json.data.display_url || json.data.url;
-    if (!hostedUrl) {
+    // Strictly prefer the full original direct image URL (`data.url`), never thumb/medium
+    const directOriginalUrl = json.data.url || json.data.display_url;
+    if (!directOriginalUrl) {
       throw new Error('لم يُرجع ImgBB رابطاً صالحاً للصورة.');
     }
 
     return {
-      url: hostedUrl,
+      url: directOriginalUrl,
       source: 'imgbb',
       deleteUrl: json.data.delete_url,
       width: json.data.width,
@@ -142,13 +123,14 @@ export async function uploadImageToImgBB(file: File): Promise<ImgBBUploadResult>
     };
   }
 
-  // Try server proxy if IMGBB_API_KEY is configured in server environment secrets
+  // Server proxy path: send original uncompressed base64 payload without resizing
+  const rawBase64 = await fileToBase64(file);
   try {
     const proxyRes = await fetch('/api/upload-image', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        image: base64Image,
+        image: rawBase64,
         name: safeName,
       }),
     });
@@ -177,18 +159,10 @@ export async function uploadImageToImgBB(file: File): Promise<ImgBBUploadResult>
     }
   }
 
-  // Graceful fallback when IMGBB_API_KEY has not been entered yet:
-  // keep each fallback image compact so 10+ numbered slide images fit within Firestore's 1MB doc limit.
-  const compactDataUrl = await compressImageToDataUrl(file, 720, 0.52);
-  if (compactDataUrl.length > 65_000) {
-    const smallerUrl = await compressImageToDataUrl(file, 560, 0.42);
-    if (smallerUrl.length > 55_000) {
-      const ultraCompactUrl = await compressImageToDataUrl(file, 460, 0.36);
-      return {
-        url: ultraCompactUrl,
-        source: 'firebase-compressed',
-      };
-    }
+  // Fallback only when no ImgBB API key is configured anywhere
+  const compactDataUrl = await compressFallbackDataUrl(file, 960, 0.65);
+  if (compactDataUrl.length > 75_000) {
+    const smallerUrl = await compressFallbackDataUrl(file, 640, 0.5);
     return {
       url: smallerUrl,
       source: 'firebase-compressed',

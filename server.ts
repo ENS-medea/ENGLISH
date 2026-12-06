@@ -422,7 +422,7 @@ async function startServer() {
         return;
       }
       res.json({
-        url: json.data.display_url || json.data.url,
+        url: json.data.url || json.data.display_url,
         deleteUrl: json.data.delete_url,
       });
     } catch {
