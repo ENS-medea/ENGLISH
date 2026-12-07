@@ -37,6 +37,8 @@ import {
 } from 'lucide-react';
 import {
   getInstantMediaUrl,
+  isMediaDecoded,
+  markMediaDecoded,
   useCachedImageSrc,
 } from '../services/mediaCacheService';
 import {
@@ -178,6 +180,68 @@ function getPageVariants(transition: PageTransitionType) {
   }
 }
 
+function useInstantDecodedSlideSrc(targetUrl?: string): string | undefined {
+  const [displayedSrc, setDisplayedSrc] = useState<string | undefined>(
+    targetUrl
+  );
+
+  useEffect(() => {
+    if (!targetUrl) {
+      setDisplayedSrc(undefined);
+      return;
+    }
+
+    if (isMediaDecoded(targetUrl)) {
+      setDisplayedSrc(targetUrl);
+      return;
+    }
+
+    let cancelled = false;
+    const loader = new Image();
+    loader.decoding = 'sync';
+    loader.referrerPolicy = 'no-referrer';
+    loader.src = targetUrl;
+
+    const commitReady = () => {
+      if (cancelled) return;
+      markMediaDecoded(targetUrl);
+      setDisplayedSrc(targetUrl);
+    };
+
+    if (typeof loader.decode === 'function') {
+      loader
+        .decode()
+        .then(commitReady)
+        .catch(() => {
+          if (cancelled) return;
+          if (loader.complete && loader.naturalWidth > 0) {
+            commitReady();
+          } else {
+            loader.onload = commitReady;
+            loader.onerror = () => {
+              if (!cancelled) setDisplayedSrc(targetUrl);
+            };
+          }
+        });
+    } else if (loader.complete && loader.naturalWidth > 0) {
+      commitReady();
+    } else {
+      loader.onload = commitReady;
+      loader.onerror = () => {
+        if (!cancelled) setDisplayedSrc(targetUrl);
+      };
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [targetUrl]);
+
+  if (!targetUrl) return undefined;
+  if (isMediaDecoded(targetUrl)) return targetUrl;
+  return displayedSrc || targetUrl;
+}
+
 export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
   state,
   isAuthenticated,
@@ -243,8 +307,9 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
         .getUserMedia({
           video: {
             facingMode: 'user',
-            width: { ideal: 640 },
-            height: { ideal: 480 },
+            width: { ideal: 320 },
+            height: { ideal: 240 },
+            frameRate: { ideal: 30 },
           },
           audio: false,
         })
@@ -297,6 +362,10 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
   const activeSlide: ProjectSlide | null =
     slides.length > 0 ? slides[safeSlideIndex] : null;
   const cachedActiveSlideUrl = useCachedImageSrc(activeSlide?.imageUrl);
+  const targetSlideSrc = activeSlide
+    ? cachedActiveSlideUrl || activeSlide.imageUrl
+    : undefined;
+  const displayedSlideSrc = useInstantDecodedSlideSrc(targetSlideSrc);
   const elements = activeSlide ? activeSlide.elements : activePage.elements;
 
   const logicalStageHeight = activeSlide ? SCREEN_HEIGHT : CANVAS_HEIGHT;
@@ -1292,58 +1361,26 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
         : 'مزامنة محلية';
 
   const pageAnim = getPageVariants(activePage.transition || 'fade');
-  const transitionKey = `${activePage.id}:${activeSlide ? activeSlide.id : 'blank'}`;
+  const transitionKey = `${activePage.id}:blank`;
 
-  const renderScaledStage = () => (
-    <div
-      dir="ltr"
-      style={{
-        width: `${scaledWidth}px`,
-        maxWidth: '100%',
-        height: `${scaledHeight}px`,
-        contain: 'layout style',
-      }}
-      className="relative box-border max-w-full overflow-hidden bg-white"
-    >
-      <AnimatePresence initial={false}>
-        <motion.div
-          key={transitionKey}
-          ref={boardRef}
-          initial={pageAnim.initial}
-          animate={pageAnim.animate}
-          exit={pageAnim.exit}
-          transition={pageAnim.transition}
-          onPointerDown={handleBoardPointerDown}
-          onPointerMove={handleBoardPointerMove}
-          onPointerUp={handleBoardPointerUp}
-          onPointerCancel={handleBoardPointerUp}
+  const renderStageContents = () => (
+    <>
+      {/* Full 100% Slide Image inside the Computer Screen Frame (Zero Cropping, Instant Swap) */}
+      {activeSlide && displayedSlideSrc && (
+        <img
+          src={displayedSlideSrc}
+          alt="شريحة العرض"
+          referrerPolicy="no-referrer"
+          draggable={false}
+          decoding="sync"
           style={{
-            width: `${DESIGN_WIDTH}px`,
-            height: `${logicalStageHeight}px`,
-            transform: `scale(${stageScale})`,
-            transformOrigin: 'top left',
+            objectFit: 'contain',
+            maxWidth: '100%',
+            maxHeight: '100%',
           }}
-          className={`absolute top-0 left-0 flex items-center justify-center overflow-hidden bg-white ${
-            isAuthenticated && state.viewport.syncActive
-              ? 'touch-none'
-              : 'touch-pan-y'
-          }`}
-        >
-          {/* Full 100% Slide Image inside the Computer Screen Frame (Zero Cropping) */}
-          {activeSlide && (
-            <img
-              src={cachedActiveSlideUrl || activeSlide.imageUrl}
-              alt="شريحة العرض"
-              referrerPolicy="no-referrer"
-              draggable={false}
-              style={{
-                objectFit: 'contain',
-                maxWidth: '100%',
-                maxHeight: '100%',
-              }}
-              className="pointer-events-none block h-full w-full max-h-full max-w-full object-contain select-none"
-            />
-          )}
+          className="pointer-events-none block h-full w-full max-h-full max-w-full object-contain select-none"
+        />
+      )}
 
           {/* Direct Word-Style White Sheet Body Layer (when no full-screen slide covers it) */}
           {!activeSlide && (
@@ -1505,30 +1542,87 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
               <span className="absolute top-1/2 left-1/2 block h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-red-600 ring-2 ring-white" />
             </motion.div>
           )}
-        </motion.div>
-      </AnimatePresence>
+    </>
+  );
+
+  const renderScaledStage = () => (
+    <div
+      dir="ltr"
+      style={{
+        width: `${scaledWidth}px`,
+        maxWidth: '100%',
+        height: `${scaledHeight}px`,
+        contain: 'layout style',
+      }}
+      className="relative box-border max-w-full overflow-hidden bg-white"
+    >
+      {activeSlide ? (
+        <div
+          key="instant-slide-stage"
+          ref={boardRef}
+          onPointerDown={handleBoardPointerDown}
+          onPointerMove={handleBoardPointerMove}
+          onPointerUp={handleBoardPointerUp}
+          onPointerCancel={handleBoardPointerUp}
+          style={{
+            width: `${DESIGN_WIDTH}px`,
+            height: `${logicalStageHeight}px`,
+            transform: `scale(${stageScale})`,
+            transformOrigin: 'top left',
+          }}
+          className={`absolute top-0 left-0 flex items-center justify-center overflow-hidden bg-white ${
+            isAuthenticated && state.viewport.syncActive
+              ? 'touch-none'
+              : 'touch-pan-y'
+          }`}
+        >
+          {renderStageContents()}
+        </div>
+      ) : (
+        <AnimatePresence initial={false}>
+          <motion.div
+            key={transitionKey}
+            ref={boardRef}
+            initial={pageAnim.initial}
+            animate={pageAnim.animate}
+            exit={pageAnim.exit}
+            transition={pageAnim.transition}
+            onPointerDown={handleBoardPointerDown}
+            onPointerMove={handleBoardPointerMove}
+            onPointerUp={handleBoardPointerUp}
+            onPointerCancel={handleBoardPointerUp}
+            style={{
+              width: `${DESIGN_WIDTH}px`,
+              height: `${logicalStageHeight}px`,
+              transform: `scale(${stageScale})`,
+              transformOrigin: 'top left',
+            }}
+            className={`absolute top-0 left-0 flex items-center justify-center overflow-hidden bg-white ${
+              isAuthenticated && state.viewport.syncActive
+                ? 'touch-none'
+                : 'touch-pan-y'
+            }`}
+          >
+            {renderStageContents()}
+          </motion.div>
+        </AnimatePresence>
+      )}
     </div>
   );
 
-  // UNAUTHENTICATED MAIN DISPLAY VIEW: Full 100% centered uncropped image or Word sheet + Lock button
+  // UNAUTHENTICATED MAIN DISPLAY VIEW: Full 100% centered uncropped image (instant zero-flash swap) or Word sheet + Lock button
   if (!isAuthenticated) {
     if (activeSlide) {
       return (
         <div className="relative box-border flex h-screen w-full max-w-full items-center justify-center overflow-hidden bg-white text-[#1C1917] supports-[height:100dvh]:h-dvh">
-          <AnimatePresence initial={false}>
-            <motion.div
-              key={transitionKey}
-              initial={pageAnim.initial}
-              animate={pageAnim.animate}
-              exit={pageAnim.exit}
-              transition={pageAnim.transition}
-              className="absolute inset-0 flex h-full w-full items-center justify-center overflow-hidden bg-white"
-            >
+          <div className="relative flex h-full w-full items-center justify-center overflow-hidden bg-white">
+            {displayedSlideSrc && (
               <img
-                src={cachedActiveSlideUrl || activeSlide.imageUrl}
+                src={displayedSlideSrc}
                 alt="شريحة العرض"
                 referrerPolicy="no-referrer"
                 draggable={false}
+                decoding="sync"
                 style={{
                   objectFit: 'contain',
                   maxWidth: '100%',
@@ -1536,61 +1630,61 @@ export const SharedCanvasBoard: React.FC<SharedCanvasBoardProps> = ({
                 }}
                 className="block h-full w-full max-h-screen max-w-full object-contain select-none"
               />
+            )}
 
-              {(elements.length > 0 || state.laser.active) && (
+            {(elements.length > 0 || state.laser.active) && (
+              <div
+                dir="ltr"
+                style={{
+                  width: `${scaledWidth}px`,
+                  height: `${scaledHeight}px`,
+                }}
+                className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 overflow-hidden"
+              >
                 <div
-                  dir="ltr"
                   style={{
-                    width: `${scaledWidth}px`,
-                    height: `${scaledHeight}px`,
+                    width: `${DESIGN_WIDTH}px`,
+                    height: `${logicalStageHeight}px`,
+                    transform: `scale(${stageScale})`,
+                    transformOrigin: 'top left',
                   }}
-                  className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 overflow-hidden"
+                  className="relative"
                 >
-                  <div
-                    style={{
-                      width: `${DESIGN_WIDTH}px`,
-                      height: `${logicalStageHeight}px`,
-                      transform: `scale(${stageScale})`,
-                      transformOrigin: 'top left',
-                    }}
-                    className="relative"
-                  >
-                    {elements.map((el) => (
-                      <CanvasElementRenderer
-                        key={el.id}
-                        element={el}
-                        stageScale={stageScale}
-                        isSelected={false}
-                        isEditingText={false}
-                        isAuthenticated={false}
-                        isBeingDragged={false}
-                      />
-                    ))}
+                  {elements.map((el) => (
+                    <CanvasElementRenderer
+                      key={el.id}
+                      element={el}
+                      stageScale={stageScale}
+                      isSelected={false}
+                      isEditingText={false}
+                      isAuthenticated={false}
+                      isBeingDragged={false}
+                    />
+                  ))}
 
-                    {state.laser.active && (
-                      <motion.div
-                        animate={{
-                          left: `${state.laser.x}%`,
-                          top: state.laser.y,
-                        }}
-                        transition={{
-                          type: 'spring',
-                          stiffness: 380,
-                          damping: 32,
-                          mass: 0.4,
-                        }}
-                        className="pointer-events-none absolute z-50 -translate-x-1/2 -translate-y-1/2"
-                        aria-hidden="true"
-                      >
-                        <span className="block h-12 w-12 rounded-full bg-red-600/25 blur-[3px]" />
-                        <span className="absolute top-1/2 left-1/2 block h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-red-600 ring-2 ring-white" />
-                      </motion.div>
-                    )}
-                  </div>
+                  {state.laser.active && (
+                    <motion.div
+                      animate={{
+                        left: `${state.laser.x}%`,
+                        top: state.laser.y,
+                      }}
+                      transition={{
+                        type: 'spring',
+                        stiffness: 380,
+                        damping: 32,
+                        mass: 0.4,
+                      }}
+                      className="pointer-events-none absolute z-50 -translate-x-1/2 -translate-y-1/2"
+                      aria-hidden="true"
+                    >
+                      <span className="block h-12 w-12 rounded-full bg-red-600/25 blur-[3px]" />
+                      <span className="absolute top-1/2 left-1/2 block h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-red-600 ring-2 ring-white" />
+                    </motion.div>
+                  )}
                 </div>
-              )}
-            </motion.div>
-          </AnimatePresence>
+              </div>
+            )}
+          </div>
 
           <button
             type="button"

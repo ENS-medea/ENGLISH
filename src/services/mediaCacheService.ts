@@ -153,16 +153,48 @@ export async function loadStateFromIndexedDB(): Promise<Partial<CanvasState> | n
   }
 }
 
-function predecodeImageUrl(src: string): void {
+const decodedReadyUrls = new Set<string>();
+const decodedKeepaliveImgs = new Map<string, HTMLImageElement>();
+
+export function isMediaDecoded(src?: string): boolean {
+  return Boolean(src && decodedReadyUrls.has(src));
+}
+
+export function markMediaDecoded(src: string): void {
+  if (src) decodedReadyUrls.add(src);
+}
+
+export async function predecodeImageUrl(src: string): Promise<void> {
   if (typeof Image === 'undefined' || !src) return;
+  if (decodedReadyUrls.has(src)) return;
   const img = new Image();
-  img.decoding = 'async';
+  img.decoding = 'sync';
   img.referrerPolicy = 'no-referrer';
   img.src = src;
-  if (typeof img.decode === 'function') {
-    img.decode().catch(() => {
-      // Ignore decode warnings
-    });
+  try {
+    if (typeof img.decode === 'function') {
+      await img.decode();
+    } else {
+      await new Promise<void>((resolve, reject) => {
+        if (img.complete && img.naturalWidth > 0) {
+          resolve();
+          return;
+        }
+        img.onload = () => resolve();
+        img.onerror = () => reject(new Error('load failed'));
+      });
+    }
+    decodedReadyUrls.add(src);
+    if (decodedKeepaliveImgs.size < 140) {
+      decodedKeepaliveImgs.set(src, img);
+    }
+  } catch {
+    if (img.complete && img.naturalWidth > 0) {
+      decodedReadyUrls.add(src);
+      if (decodedKeepaliveImgs.size < 140) {
+        decodedKeepaliveImgs.set(src, img);
+      }
+    }
   }
 }
 
@@ -191,7 +223,7 @@ export async function cacheMediaUrl(originalUrl: string): Promise<string> {
       if (existing && existing.blob && existing.blob.size > 0) {
         const localUrl = URL.createObjectURL(existing.blob);
         memoryUrlMap.set(originalUrl, localUrl);
-        predecodeImageUrl(localUrl);
+        await predecodeImageUrl(localUrl);
         notifyMediaListeners();
         return localUrl;
       }
@@ -213,12 +245,12 @@ export async function cacheMediaUrl(originalUrl: string): Promise<string> {
 
       const localUrl = URL.createObjectURL(rawBlob);
       memoryUrlMap.set(originalUrl, localUrl);
-      predecodeImageUrl(localUrl);
+      await predecodeImageUrl(localUrl);
       notifyMediaListeners();
       return localUrl;
     } catch {
       // Fallback: warm standard HTTP browser cache via <img>
-      predecodeImageUrl(originalUrl);
+      await predecodeImageUrl(originalUrl);
       return originalUrl;
     } finally {
       inFlightCacheMap.delete(originalUrl);
